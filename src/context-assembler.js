@@ -88,26 +88,47 @@ export function assembleContext({
     positioning: persona.positioning,
     voice: persona.voice,
   };
+  // 用户画像、情绪、关系和摘要都是会变化的运行时认知，不能放进固定 system 前缀。
+  // 否则 Director 每次更新都会使 Prompt Cache 前缀变化，摘要还会被误当成稳定画像。
+  const profile = data.userProfile ?? {};
+  const stableProfile = Object.fromEntries(
+    ['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference', 'knownFacts']
+      .filter((key) => profile[key] !== undefined && profile[key] !== null &&
+        profile[key] !== '' && !(Array.isArray(profile[key]) && profile[key].length === 0))
+      .map((key) => [key, profile[key]])
+  );
+  const emotion = data.emotion ?? profile.emotion ?? null;
+  const relationship = data.relationship ?? profile.relationship ?? null;
+  const summary = String(data.summary ?? profile.summary ?? '').trim();
+
   const system = [
     fixedRules(),
     '',
     '## 角色稳定层（身份边界 / 性格 / 表达倾向，每轮不变）',
     JSON.stringify(stablePersona, null, 2),
-    '',
-    '## 用户画像（长期稳定信息，未提及不要主动抖出来）',
-    JSON.stringify(data.userProfile ?? {}, null, 2),
-  ].join('\n');
+  ].join('\\n');
 
   const dynamicBlocks = [
     timeContext(now),
-    `## 用户持续状态（仍有效，但不相关就不要提）\n${renderStates(states)}`,
-    `## 相关长期记忆（少量，属于用户）\n${renderMemories(memories)}`,
+    Object.keys(stableProfile).length
+      ? `## 用户画像（长期信息；只在相关时自然使用）\\n${JSON.stringify(stableProfile, null, 2)}`
+      : null,
+    emotion && (emotion.recentEmotion || emotion.trend)
+      ? `## 用户近期情绪（用于理解，不要机械复述）\\n${JSON.stringify(emotion, null, 2)}`
+      : null,
+    relationship && (relationship.stage || Number(relationship.familiarity) > 0 ||
+      (Array.isArray(relationship.sharedExperiences) && relationship.sharedExperiences.length))
+      ? `## 你与用户的关系认知（用于保持互动连续性，不要刻意强调）\\n${JSON.stringify(relationship, null, 2)}`
+      : null,
+    summary ? `## 跨轮对话摘要（用于延续未完话题；以用户最新表达为准）\\n${summary}` : null,
+    `## 用户持续状态（仍有效，但不相关就不要提）\\n${renderStates(states)}`,
+    `## 相关长期记忆（少量，属于用户）\\n${renderMemories(memories)}`,
     // 角色认知由 CharacterContextAssembler 按话题筛选后注入，与用户认知分区隔离
     characterContext?.text
-      ? `## 角色认知（你自己的；素材不是任务清单）\n${characterContext.text}`
+      ? `## 角色认知（你自己的；素材不是任务清单）\\n${characterContext.text}`
       : null,
-    `## 近期对话（本轮之前）\n${historyNote ? `${historyNote}\n` : ''}${renderHistory(history, maxHistoryRounds)}`,
-    `## 用户最新消息\n${message}`,
+    `## 近期对话（本轮之前）\\n${historyNote ? `${historyNote}\\n` : ''}${renderHistory(history, maxHistoryRounds)}`,
+    `## 用户最新消息\\n${message}`,
   ].filter(Boolean);
 
   // 预算控制：时间/状态/角色认知/当前消息优先，历史超长时从最早的轮次开始裁。
