@@ -71,14 +71,18 @@ export function buildMemoryRows({
   for (const c of Array.isArray(candidates) ? candidates : []) {
     const content = String(c?.content ?? '').trim();
     if (!content) continue;
+    const rawConfidence = Number(c.confidence);
+    const confidence = Number.isFinite(rawConfidence) ? Math.max(0, Math.min(1, rawConfidence)) : 0;
+    const evidence = String(c.evidence ?? '').trim();
+    // 缺少可追溯证据的候选只能作为 inferred 保留，不能因默认置信度而变成已确认事实。
+    const confirmed = confidence >= 0.75 && evidence.length >= 2;
     rows.push({
       eventId, userId, turnId, at, kind: 'director_candidate',
       content,
       reason: String(c.reason ?? 'Director 异步提取'),
-      evidence: String(c.evidence ?? c.reason ?? '').trim(),
-      confidence: Number.isFinite(Number(c.confidence)) ? Math.max(0, Math.min(1, Number(c.confidence))) : 0.8,
-      // 低置信候选保留为 inferred，但不参与正常召回；避免把猜测固化成用户事实。
-      status: Number.isFinite(Number(c.confidence)) && Number(c.confidence) < 0.75 ? 'inferred' : 'confirmed',
+      evidence,
+      confidence,
+      status: confirmed ? 'confirmed' : 'inferred',
       // 实体型记忆的结构化索引：宠物名/人名/项目名等单实体即可高置信召回
       entity: typeof c.entity === 'string' && c.entity.trim() ? c.entity.trim() : null,
       entityType: typeof c.entityType === 'string' && c.entityType.trim() ? c.entityType.trim() : null,
@@ -152,7 +156,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
   function search(query, { userId = 'default', limit = 3, minScore = 0.2 } = {}) {
     const qWords = keywordsOf(query);
     if (!qWords.size) return [];
-    const persisted = loadAll().filter((r) => r.userId === userId && r.kind !== 'retracted');
+    const persisted = loadAll().filter((r) => r.userId === userId && r.kind !== 'retracted' && r.kind !== 'summary_update');
     const pool = [
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
       ...persisted.map((m) => ({
