@@ -171,3 +171,29 @@ test('本地 MemoryStore 摘要会进入下一轮 Generator 上下文', async ()
   assert.ok(prompt.includes('用户正在推进陪伴产品的上下文记忆改造'));
   assert.equal(result.generatorMessages[1].content, prompt);
 });
+
+
+test('直接询问角色身份时不检索用户记忆，避免污染自我介绍', async () => {
+  for (const message of ['你是谁？', '你叫什么？', '你是 AI 吗？', '你是真人吗？']) {
+    const client = makeClient({ chunks: ['我是小满'] });
+    const memoryQueries = [];
+    const memoryStore = {
+      async search(query) {
+        memoryQueries.push(query);
+        return [{ content: '用户自己的项目记忆，不应进入角色身份回答' }];
+      },
+    };
+    const result = await runRealtimeTurn({
+      client,
+      data,
+      message,
+      history: [],
+      memoryStore,
+      now: NOW,
+      logDir: LOG_DIR,
+    });
+    assert.equal(result.asksAboutCharacter, true, message);
+    assert.deepEqual(memoryQueries, [], message);
+    assert.ok(!result.generatorMessages[1].content.includes('用户自己的项目记忆'), message);
+  }
+});
