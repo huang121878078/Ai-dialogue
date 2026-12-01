@@ -206,6 +206,12 @@ export async function runRealtimeTurn({
         relationship: data.relationship ?? {},
         summary: data.summary ?? data.userProfile?.summary ?? '',
       },
+      // Director 使用最近若干条用户原话判断情绪是否延续，不能只凭本轮一句话推断长期趋势。
+      // 仅传用户消息，不把 Generator 的措辞混入用户事实/情绪证据。
+      recentUserMessages: (Array.isArray(history) ? history : [])
+        .filter((item) => item?.role === 'user' && typeof item.content === 'string')
+        .slice(-8)
+        .map((item) => item.content.slice(0, 500)),
       occurredAt: new Date().toISOString(),
       schemaVersion: 1,
     };
