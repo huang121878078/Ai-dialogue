@@ -73,7 +73,12 @@ export function buildMemoryRows({
     if (!content) continue;
     rows.push({
       eventId, userId, turnId, at, kind: 'director_candidate',
-      content, reason: String(c.reason ?? 'Director 异步提取'), status: 'confirmed',
+      content,
+      reason: String(c.reason ?? 'Director 异步提取'),
+      evidence: String(c.evidence ?? c.reason ?? '').trim(),
+      confidence: Number.isFinite(Number(c.confidence)) ? Math.max(0, Math.min(1, Number(c.confidence))) : 0.8,
+      // 低置信候选保留为 inferred，但不参与正常召回；避免把猜测固化成用户事实。
+      status: Number.isFinite(Number(c.confidence)) && Number(c.confidence) < 0.75 ? 'inferred' : 'confirmed',
       // 实体型记忆的结构化索引：宠物名/人名/项目名等单实体即可高置信召回
       entity: typeof c.entity === 'string' && c.entity.trim() ? c.entity.trim() : null,
       entityType: typeof c.entityType === 'string' && c.entityType.trim() ? c.entityType.trim() : null,
