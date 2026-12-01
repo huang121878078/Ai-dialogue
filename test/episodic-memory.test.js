@@ -48,3 +48,23 @@ test('无关话题不硬塞记忆；用户隔离', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('本地记忆库可按用户读取最近摘要，供下一轮上下文使用', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'episodic-summary-'));
+  try {
+    const store = createEpisodicMemory({ filePath: path.join(dir, 'm.jsonl') });
+    store.add({
+      userId: 'u1', eventId: 'e1', turnId: 't1',
+      summaryUpdate: '用户正在推进陪伴产品的上下文记忆改造',
+    });
+    store.add({
+      userId: 'u1', eventId: 'e2', turnId: 't2',
+      summaryUpdate: '用户接下来准备验证情绪趋势分析',
+    });
+    assert.equal(store.getSummary('u1'), '用户接下来准备验证情绪趋势分析');
+    assert.equal(store.getSummary('u2'), '');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
