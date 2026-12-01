@@ -61,7 +61,7 @@ function isProfileEntryRelevant(value, queryText, queryTokens) {
   if (!text) return false;
   if (queryText.toLowerCase().includes(text.toLowerCase())) return true;
   const candidateTokens = tokensOf(text);
-  return overlap(queryTokens, candidateTokens) >= 0.18;
+  return overlap(queryTokens, candidateTokens) >= 0.12;
 }
 
 /**
