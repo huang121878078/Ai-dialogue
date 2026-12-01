@@ -150,3 +150,28 @@ test('过期的异步分析不能覆盖更新一轮的情绪状态', async () =>
   assert.equal(h.getEmotion().recentEmotion, '平静');
   assert.equal(h.getEmotion().sequence, 10);
 });
+
+
+test('重复的同一句历史文本不计作多条独立情绪趋势证据', async () => {
+  const h = makeHarness({
+    ...base,
+    emotionUpdate: {
+      recentEmotion: '疲惫',
+      trend: '近期持续感到工作压力较大',
+      valence: 'negative',
+      intensity: 3,
+      cause: null,
+      expressionType: 'explicit',
+      confidence: 0.9,
+      evidence: '我今天很累',
+    },
+  });
+  await h.director.analyze({
+    userId: 'u', sessionId: 's', turnId: 't5', sequence: 5,
+    message: '我今天很累',
+    reply: '辛苦了',
+    recentUserMessages: ['我昨天很累', '我昨天很累'],
+  });
+  assert.equal(h.getEmotion().recentEmotion, '疲惫');
+  assert.equal(h.getEmotion().trend, null);
+});
