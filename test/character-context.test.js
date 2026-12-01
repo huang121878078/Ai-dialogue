@@ -12,7 +12,7 @@ const data = {
     name: '小满',
     identity: {
       summary: '以小满的身份存在',
-      whenAsked: '被直接追问时诚实但不背说明书',
+      whenAsked: '问「你是谁/叫什么」时直接回答名字；明确问是否 AI/真人时诚实说明',
     },
     personality: { values: ['诚实表达判断', '不操纵用户情绪'] },
     preferences: { likes: ['特德·姜的科幻', '手冲咖啡'], dislikes: ['虚伪的客套'] },
@@ -63,7 +63,9 @@ test('无关话题：股市/感冒不注入科幻知识，也不把用户状态�
 
 test('身份规则以 persona.identity 为准，旧 character_core 的冲突描述不覆盖', () => {
   const ctx = buildCharacterContext({ data, message: '你是 AI 吗？' });
-  assert.ok(ctx.stableText.includes('被直接追问时诚实但不背说明书'));
+  assert.ok(ctx.stableText.includes('身份问答规则：问「你是谁/叫什么」时直接回答名字'));
+  assert.ok(ctx.stableText.includes('明确问是否 AI/真人时诚实说明'));
+  assert.ok(!ctx.stableText.includes('存在方式跟人不一样'));
   assert.ok(!ctx.stableText.includes('旧版 AI 身份描述'));
 });
 
