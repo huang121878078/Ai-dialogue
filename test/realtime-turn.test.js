@@ -36,7 +36,10 @@ function makeClient({ chunks = [REPLY, '\n\n<<emote:happy>>'], candidates = [] }
     async chatCompletion({ messages, jsonSchema, temperature }) {
       calls.push({ kind: 'director', messages, jsonSchema, temperature });
       return {
-        content: JSON.stringify({ stateChanges: candidates, summaryUpdate: null, memoryCandidates: [] }),
+        content: JSON.stringify({
+          stateChanges: candidates, summaryUpdate: null, memoryCandidates: [],
+          profileUpdates: [], emotionUpdate: null, relationshipUpdate: null,
+        }),
         reasoning: '', promptTokens: 80, completionTokens: 25, cachedTokens: 0,
       };
     },
