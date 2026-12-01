@@ -151,12 +151,42 @@ npm run review:dialogue # 9 轮真实对话，JSONL 每轮含 statesInjected / s
 跨层集成测试 `test/context-pollution.test.js` 直接检查真实 `runRealtimeTurn` 产出的完整 Prompt：状态区、记忆区、历史区都不得残留旧话题；用户重新自述时信息要能恢复。
 
 ```bash
-npm test                # 185 项
-npm run test:realtime   # 48 项
+npm test                # 190 项
+npm run test:realtime   # 53 项
 npm run live:smoke      # 12 项真实 API 断言
+npm run review:context  # 16 轮上下文专项评测（真实 API）
 ```
 
-> 已知限制：语义同义表达（「有点蔫」对应「身体不舒服」）仍可能漏匹配；这里没有引入 embedding 或额外同步 LLM 调用，避免牺牲首字延迟。
+### S5 上下文专项评测后的边界修复
+
+- 短查询不再因为「今天」这类低信息词召回历史：时间/语气词降权到 0.2，按**有效证据命中数**判断相关性，末轮加成也要求有效证据。
+- 追问识别从单条正则拆成四类通用模式：疑问词开头、疑问词前有称谓（「你为什么…」）、指向上一轮的引用（「你刚才说的…」）、承接省略（「那后来呢」）。
+- 观点修正不再等同于话题切换：旧讨论背景保留，只做轻度降权，并在历史区加通用提示「旧观点可能已被用户当前表达修正，以本轮消息为准」；只有实质重叠的轮次才保底留下。
+- 跨层测试补齐：验证「话题 A → B → A」时旧话题重新进入 Prompt、中间话题不进入；「重新自述」测试真正断言历史区恢复。
+- 新增 `npm run review:context`：16 轮真实对话专项评测，覆盖话题切换、跨轮追问、旧话题回归、观点反转、短查询、同义表达，输出 `results/context-review-*.jsonl`（每轮含完整 Prompt 与三层筛选结果）。
+
+> 已知限制：语义同义表达（「有点蔫」对应「身体不舒服」）仍会漏匹配——专项评测第 11 轮就是反例。没有引入 embedding 或额外同步 LLM 调用，避免牺牲首字延迟。观点反转靠话语标记 + 状态层更新，不是语义理解。
+
+### 真实运行模式（Redis-backed，P0）
+
+从实验台升级为可持续运行的陪伴系统。`PERSISTENCE=local`（默认）保持原实验台；`PERSISTENCE=redis` 启用真实运行模式：
+
+- **Redis 是唯一用户运行时存储**：`user:{id}:profile / states / memories / summary / relationship / sessions / events`、序列 `INCR`、`session:{id}:messages`、角色 `character:{id}:state`，全部按 userId 隔离。状态提交用 WATCH/MULTI 防并发覆盖；记忆按 eventId 幂等；Assistant 回复落会话消息，关闭页面后可从 `/api/history` 继续。
+- **真实模型**：Generator 每轮真实流式调用，Director 每轮结束后真实分析，结果写入 Redis；失败只记日志，不用固定答案/默认情绪兜底。
+- **可靠异步**：Director 任务写 Redis Stream（`XADD`），worker `XREADGROUP` 消费、成功才 `XACK`，失败留在 PEL；源码与本地版共用状态校验逻辑（`applyStateCandidates`）。
+- **空白用户**：`data/user_templates/blank_user.json` 只有空字段；`npm run init:user -- test_user_001` 初始化，不再使用预设「阿哲」画像。
+- **真实模式启动前必须配置 `REDIS_URL`**，并开启 AOF + RDB（Redis 承担持久化，不能当纯缓存）。
+
+```bash
+# 1) 配置 .env：PERSISTENCE=redis / REDIS_URL=redis://127.0.0.1:6379
+npm run init:user -- test_user_001
+npm run start:redis
+# POST /api/chat 带 {"userId":"test_user_001","sessionId":"...","message":"..."}
+```
+
+**长期陪伴模拟器（P1）**：`npm run sim:companion`。用户由另一个真实模型扮演，私有背景不暴露给陪伴系统；陪伴侧仍走真实 Generator + Director；最后独立 Evaluator 只读评测。`SIM_RUNTIME=redis` 才是真实持久化评测；`SIM_RUNTIME=memory` 仅本地联调，不能作为结论。脚本用可控时钟模拟第 1/3/7/14/21/30 天，无需真实等待。
+
+> 本环境没有 Redis 服务，Redis 模式已用内存假 Redis 做 7 项确定性单测（隔离、幂等、乱序、记忆闭环、跨会话历史、Stream 队列），未做真实 Redis 联调。本地联调跑通 12 轮三方真实模型链路；第 31 天模型把猫名「芝麻」误当成食材，随后自行承认串线——评测器给出连续性 4/5、自然度 4/5、编造风险 2/5。
 
 > 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）。
 

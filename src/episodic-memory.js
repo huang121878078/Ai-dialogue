@@ -62,6 +62,46 @@ function relevance(queryWords, text, idf) {
   return Math.min(1, strongest + Math.min(0.2, Math.max(0, hits - 1) * 0.08));
 }
 
+/** 把 Director 的分析结果规范化成可存储记忆行（本地 JSONL / Redis 共用） */
+export function buildMemoryRows({
+  userId = 'default', eventId, turnId, candidates = [], summaryUpdate = null,
+  at = new Date().toISOString(),
+} = {}) {
+  const rows = [];
+  for (const c of Array.isArray(candidates) ? candidates : []) {
+    const content = String(c?.content ?? '').trim();
+    if (!content) continue;
+    rows.push({
+      eventId, userId, turnId, at, kind: 'director_candidate',
+      content, reason: String(c.reason ?? 'Director 异步提取'), status: 'confirmed',
+    });
+  }
+  if (typeof summaryUpdate === 'string' && summaryUpdate.trim()) {
+    rows.push({
+      eventId, userId, turnId, at, kind: 'summary_update',
+      content: summaryUpdate.trim(), reason: '会话摘要更新', status: 'confirmed',
+    });
+  }
+  return rows;
+}
+
+/** 纯检索：对一组记忆行评分、过滤、取 top-N。Redis 与本地文件共用 */
+export function searchMemoryPool(pool, query, { limit = 3, minScore = 0.2 } = {}) {
+  const qWords = keywordsOf(query);
+  if (!qWords.size || !Array.isArray(pool)) return [];
+  const idf = buildIdf(qWords, pool);
+  return pool
+    .map((m) => {
+      let score = relevance(qWords, m.content, idf);
+      if (m.status === 'inferred' || /^推测/.test(m.content)) score *= 0.4;
+      return { ...m, _score: Math.round(score * 1000) / 1000 };
+    })
+    .filter((m) => m._score >= minScore && !['expired', 'retracted', 'disputed', 'inferred'].includes(m.status))
+    .sort((a, b) => b._score - a._score)
+    .slice(0, limit)
+    .map((m) => ({ ...m, _score: Math.round(m._score * 100) / 100 }));
+}
+
 /**
  * @param {{ filePath?: string, staticMemories?: Array<object> }} options
  */
@@ -89,23 +129,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
     if (eventId && existing.has(eventId)) return { added: 0, skipped: 'duplicate' };
 
     mkdirSync(path.dirname(filePath), { recursive: true });
-    const rows = [];
-    for (const c of candidates) {
-      const content = String(c.content ?? '').trim();
-      if (!content) continue;
-      rows.push({
-        eventId, userId, turnId, at, kind: 'director_candidate',
-        content, reason: String(c.reason ?? 'Director 异步提取'),
-        status: 'confirmed',
-      });
-    }
-    if (typeof summaryUpdate === 'string' && summaryUpdate.trim()) {
-      rows.push({
-        eventId, userId, turnId, at, kind: 'summary_update',
-        content: summaryUpdate.trim(), reason: '会话摘要更新',
-        status: 'confirmed',
-      });
-    }
+    const rows = buildMemoryRows({ userId, eventId, turnId, candidates, summaryUpdate, at });
     for (const row of rows) appendFileSync(filePath, `${JSON.stringify(row)}\n`, 'utf-8');
     return { added: rows.length, skipped: null };
   }
@@ -119,18 +143,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
       ...persisted.map((m) => ({ content: m.content, status: m.status, source: m.kind, turnId: m.turnId })),
     ];
-    const idf = buildIdf(qWords, pool);
-    return pool
-      .map((m) => {
-        let score = relevance(qWords, m.content, idf);
-        // 推断类记忆只作弱证据，不能和普通事实同等进入 Prompt
-        if (m.status === 'inferred' || /^推测/.test(m.content)) score *= 0.4;
-        return { ...m, _score: Math.round(score * 1000) / 1000 };
-      })
-      .filter((m) => m._score >= minScore && !['expired', 'retracted', 'disputed', 'inferred'].includes(m.status))
-      .sort((a, b) => b._score - a._score)
-      .slice(0, limit)
-      .map((m) => ({ ...m, _score: Math.round(m._score * 100) / 100 }));
+    return searchMemoryPool(pool, query, { limit, minScore });
   }
 
   return { add, search, loadAll };

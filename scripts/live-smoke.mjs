@@ -115,7 +115,7 @@ try {
     return ids.join(', ');
   });
 
-  const t2 = await turn('最近股票跌得厉害，你说我该怎么办？', t1.history, 'A2-换股票话题');
+  const t2 = await turn('行情今天绿得我有点烦。', t1.history, 'A2-换无关话题');
   check('A2 实时链路只调用一次模型', () => {
     assert.equal(t2.result.metrics.llmCalls, 1);
     assert.equal(t2.result.metrics.directorLatencyMs, 0);

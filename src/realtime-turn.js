@@ -110,6 +110,10 @@ export async function runRealtimeTurn({
       states,
       memories,
       characterContext,
+      // 观点修正时保留讨论背景，但明确标注旧观点不能覆盖当前表达（通用提示，不含业务词）
+      historyNote: historySelection.correction
+        ? '（历史中的旧观点可能已被用户当前表达修正，以本轮消息为准）'
+        : '',
       sessionId,
       turnId,
       sequence,

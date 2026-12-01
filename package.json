@@ -7,11 +7,15 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "start:redis": "PERSISTENCE=redis node src/server.js",
+    "init:user": "node scripts/init-user.mjs",
     "test": "node --test \"test/*.test.js\"",
-    "check": "node --check src/server.js && node --check src/orchestrator.js && node --check src/director.js && node --check src/generator.js && node --check src/model-client.js && node --check src/validators.js && node --check src/console-logger.js && node --check src/logger.js && node --check src/state-manager.js && node --check src/state-relevance.js && node --check src/conversation-relevance.js && node --check src/context-assembler.js && node --check src/character-context.js && node --check src/episodic-memory.js && node --check src/async-director.js && node --check src/realtime-turn.js && node --check src/learning/curiosity-engine.js && node --check src/learning/research-pipeline.js && node --check src/learning/reflection-engine.js && node --check src/learning/evolution-evaluator.js && node --check src/learning/commit-evolution.js && node --check src/learning/store.js",
+    "check": "node --check src/server.js && node --check src/orchestrator.js && node --check src/director.js && node --check src/generator.js && node --check src/model-client.js && node --check src/validators.js && node --check src/console-logger.js && node --check src/logger.js && node --check src/state-manager.js && node --check src/state-relevance.js && node --check src/conversation-relevance.js && node --check src/context-assembler.js && node --check src/character-context.js && node --check src/episodic-memory.js && node --check src/async-director.js && node --check src/realtime-turn.js && node --check src/redis-runtime.js && node --check src/redis-director-worker.js && node --check src/learning/curiosity-engine.js && node --check src/learning/research-pipeline.js && node --check src/learning/reflection-engine.js && node --check src/learning/evolution-evaluator.js && node --check src/learning/commit-evolution.js && node --check src/learning/store.js",
     "test:realtime": "node --test test/state-manager.test.js test/state-relevance.test.js test/conversation-relevance.test.js test/context-pollution.test.js test/context-assembler.test.js test/realtime-turn.test.js test/character-context.test.js test/episodic-memory.test.js test/memory-loop.test.js",
     "live:smoke": "node scripts/live-smoke.mjs",
     "review:dialogue": "node scripts/dialogue-review.mjs",
+    "review:context": "node scripts/context-review.mjs",
+    "sim:companion": "node scripts/companion-sim.mjs",
     "demo:learning": "node scripts/demo-learning.js",
     "demo:learning:persist": "node scripts/demo-learning.js --persist",
     "reset:character": "node scripts/demo-learning.js --reset",
@@ -25,6 +29,7 @@
   },
   "dependencies": {
     "ajv": "^8.17.1",
-    "dotenv": "^16.4.7"
+    "dotenv": "^16.4.7",
+    "ioredis": "^5.11.1"
   }
 }

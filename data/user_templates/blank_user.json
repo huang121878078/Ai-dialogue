@@ -1,0 +1,12 @@
+{
+  "_comment": "真实运行模式的全新用户模板：除 userId 外一切未知。禁止预置兴趣、宠物、工作、沟通偏好等模拟数据；所有字段只能由真实对话经 Director 分析后逐步建立。",
+  "nickname": null,
+  "age": null,
+  "interests": [],
+  "work": null,
+  "habits": [],
+  "communicationPreference": null,
+  "knownFacts": [],
+  "createdAt": null,
+  "source": "blank_template"
+}

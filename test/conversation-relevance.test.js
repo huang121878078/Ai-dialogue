@@ -37,13 +37,54 @@ test('话题切换话语标记让旧轮次整体降权', () => {
   assert.ok(!r.selected.some((m) => m.content.includes('露营')));
 });
 
-test('观点修正话语标记压低旧表达的权重', () => {
+test('短查询不能只靠「今天」这类泛词召回历史', () => {
+  const h = [
+    { role: 'user', content: '今天我去公园了' },
+    { role: 'assistant', content: '那地方远吗' },
+  ];
+  const r = selectRelevantHistory({ history: h, message: '今天呢？' });
+  assert.equal(r.selected.length, 0);
+  assert.equal(r.reason, 'no_relevant_history');
+});
+
+test('自然语言追问：疑问词前有称谓也能命中，保留上一轮', () => {
+  const h = [
+    { role: 'user', content: '你觉得科幻怎么样' },
+    { role: 'assistant', content: '我挺喜欢那种把时间拧过来的写法' },
+  ];
+  const r = selectRelevantHistory({ history: h, message: '你为什么喜欢科幻？' });
+  assert.equal(r.reason, 'follow_up');
+  assert.ok(r.selected.some((m) => m.content.includes('时间')));
+});
+
+test('引用上一轮表达也算追问', () => {
+  const h = [
+    { role: 'user', content: '我最近在露营' },
+    { role: 'assistant', content: '装备选好了吗' },
+  ];
+  const r = selectRelevantHistory({ history: h, message: '你刚才说的那个营地在哪？' });
+  assert.equal(r.reason, 'follow_up');
+});
+
+test('观点修正不丢掉旧讨论背景，只做轻度降权并标记', () => {
   const h = [
     { role: 'user', content: '我觉得这个方案不行' },
     { role: 'assistant', content: '行，先放着' },
   ];
   const r = selectRelevantHistory({ history: h, message: '我改主意了，这个方案其实还行' });
-  assert.ok(r.scores[0] < 0.2, `旧观点得分应被压低，实际 ${r.scores[0]}`);
+  assert.equal(r.correction, true);
+  assert.ok(r.keptRounds.includes(0), '旧讨论背景应保留，不能被当成无关话题清掉');
+  assert.ok(r.scores[0] < 0.5, `旧观点应轻度降权，实际 ${r.scores[0]}`);
+});
+
+test('观点反转时保留旧讨论背景（哪怕相关性刚好低于阈值）', () => {
+  const h = [
+    { role: 'user', content: '我觉得科幻电影都挺无聊的' },
+    { role: 'assistant', content: '那也行，各人口味不同' },
+  ];
+  const r = selectRelevantHistory({ history: h, message: '我改主意了，科幻其实还挺有意思的' });
+  assert.equal(r.correction, true);
+  assert.ok(r.keptRounds.includes(0), `旧讨论应保留：${JSON.stringify(r)}`);
 });
 
 test('无历史时返回空', () => {

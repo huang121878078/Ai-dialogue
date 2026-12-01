@@ -17,11 +17,17 @@ import { toConversationView, retrieveKnowledge } from './learning/store.js';
 import { createStateManager } from './state-manager.js';
 import { createAsyncDirector } from './async-director.js';
 import { createEpisodicMemory } from './episodic-memory.js';
+import { createRedisRuntime, createRedisStateManager, createRedisMemoryStore } from './redis-runtime.js';
+import { startRedisDirectorWorker } from './redis-director-worker.js';
 
 /** S 模式（低延迟新架构）的持续状态、情景记忆与异步 Director */
 let globalStateManager = null;
 let globalMemoryStore = null;
 let globalDirector = null;
+/** 真实运行模式：redis=Redis 持久化 + 真实模型；local=实验台本地 JSON */
+const PERSISTENCE = (process.env.PERSISTENCE ?? 'local').trim().toLowerCase();
+let globalRuntime = null;
+let globalDirectorWorker = null;
 
 let globalMem0Client = null;
 let globalCompanionMemClient = null;
@@ -217,6 +223,10 @@ async function handleChat(req, res, client, data) {
   }
 
   const { message, mode, history, includeThinking, enableSearch, sessionId, userId } = body ?? {};
+  const realUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : 'default';
+  let realSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
+  let effectiveHistory = Array.isArray(history) ? history : [];
+  let persistedSequence;
   if (typeof message !== 'string' || message.trim().length === 0) {
     sendJson(res, 400, { error: 'message 必须为非空字符串' });
     return;
@@ -240,6 +250,23 @@ async function handleChat(req, res, client, data) {
   ) {
     sendJson(res, 400, { error: 'history 必须是 {role, content} 数组' });
     return;
+  }
+
+  // Redis 真实模式：用户/会话/历史/序号全部来自 Redis，不信任前端传来的 history
+  if (PERSISTENCE === 'redis') {
+    if (!globalRuntime) {
+      sendJson(res, 503, { error: 'Redis 运行时未初始化' });
+      return;
+    }
+    await globalRuntime.initializeUser(realUserId);
+    if (!realSessionId) realSessionId = await globalRuntime.createSession(realUserId);
+    else await globalRuntime.createSession(realUserId, realSessionId);
+    await globalRuntime.appendMessage(realSessionId, {
+      role: 'user', content: message.trim(), userId: realUserId,
+    });
+    const stored = await globalRuntime.getMessages(realSessionId, 40);
+    effectiveHistory = stored.length ? stored : effectiveHistory;
+    persistedSequence = await globalRuntime.nextSequence(realUserId);
   }
 
   // SSE 响应头
@@ -270,11 +297,11 @@ async function handleChat(req, res, client, data) {
   });
 
   try {
-    await runTurn({
+    const turnResult = await runTurn({
       client,
       data,
       message: message.trim(),
-      history: Array.isArray(history) ? history : [],
+      history: effectiveHistory,
       mode,
       emit: send,
       externalSignal: abortController.signal,
@@ -297,9 +324,17 @@ async function handleChat(req, res, client, data) {
       stateManager: globalStateManager,
       memoryStore: globalMemoryStore,
       director: globalDirector,
-      sessionId: typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : 'session_default',
-      userId: typeof userId === 'string' && userId.trim() ? userId.trim() : 'default',
+      sessionId: realSessionId ?? (typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : 'session_default'),
+      userId: realUserId,
+      sequence: persistedSequence,
     });
+
+    if (PERSISTENCE === 'redis' && turnResult?.reply) {
+      await globalRuntime.appendMessage(realSessionId, {
+        role: 'assistant', content: turnResult.reply, userId: realUserId,
+        sequence: persistedSequence,
+      });
+    }
   } catch (err) {
     const msg =
       err?.name === 'AbortError'
@@ -317,17 +352,41 @@ async function main() {
   const data = await loadStaticData();
   const client = createModelClient({ apiKey: process.env.DEEPSEEK_API_KEY });
 
-  // S 模式（架构文档 V1.0）：本地 JSON 持久化状态 + 进程内异步 Director。
-  // 实时链路只读 getStates()；Director 的 LLM 调用发生在 SSE done 之后。
-  const stateFile = process.env.STATE_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'user-states.json');
-  globalStateManager = createStateManager({ filePath: stateFile });
-  globalMemoryStore = createEpisodicMemory({
-    filePath: process.env.EPISODIC_MEMORY_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'episodic-memories.jsonl'),
-    staticMemories: data.memories ?? [],
-  });
-  globalDirector = createAsyncDirector({
-    client, stateManager: globalStateManager, memoryStore: globalMemoryStore,
-  });
+  if (PERSISTENCE === 'redis') {
+    // 真实运行模式：Redis 是唯一的用户运行时存储；本地 JSON 只作为静态角色/知识基线。
+    if (!process.env.REDIS_URL?.trim()) {
+      console.error('[启动失败] PERSISTENCE=redis 时必须配置 REDIS_URL（例如 redis://127.0.0.1:6379）');
+      process.exit(1);
+    }
+    globalRuntime = await createRedisRuntime({
+      url: process.env.REDIS_URL.trim(),
+      staticMemories: data.memories ?? [],
+    });
+    globalStateManager = createRedisStateManager(globalRuntime);
+    globalMemoryStore = createRedisMemoryStore(globalRuntime);
+    globalDirector = createAsyncDirector({
+      client,
+      stateManager: globalStateManager,
+      memoryStore: globalMemoryStore,
+      // 真实 Director 任务写入 Redis Stream，进程内队列被绕过
+      queueAdapter: { enqueue: (event) => globalRuntime.enqueueDirectorTask(event) },
+    });
+    globalDirectorWorker = startRedisDirectorWorker({ runtime: globalRuntime, director: globalDirector });
+    globalDirectorWorker.start();
+    console.log(`[运行时] Redis 持久化已启用：${process.env.REDIS_URL.trim()}（key 前缀 ${process.env.REDIS_PREFIX ?? 'ac:'}）`);
+    console.log('[运行时] Director 任务队列：Redis Stream（失败保留 PEL，不丢任务）');
+  } else {
+    // 实验台模式：本地 JSON 持久化状态 + 进程内异步 Director
+    const stateFile = process.env.STATE_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'user-states.json');
+    globalStateManager = createStateManager({ filePath: stateFile });
+    globalMemoryStore = createEpisodicMemory({
+      filePath: process.env.EPISODIC_MEMORY_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'episodic-memories.jsonl'),
+      staticMemories: data.memories ?? [],
+    });
+    globalDirector = createAsyncDirector({
+      client, stateManager: globalStateManager, memoryStore: globalMemoryStore,
+    });
+  }
 
   // Mem0 长记忆客户端（复用 Yodada 的自建 Mem0 服务；未配置三项 env 时为 null → 用静态记忆）
   globalMem0Client = createMem0Client({
@@ -411,6 +470,35 @@ async function main() {
         memoryWriteEnabled: cmWriteEnabled,
         nebulaDir: globalNebulaClient ? globalNebulaClient.dir : null,
         searchEnabled: Boolean(process.env.IQS_API_KEY),
+        persistence: PERSISTENCE,
+        redisConfigured: Boolean(process.env.REDIS_URL?.trim()),
+      });
+      return;
+    }
+
+    if (req.method === 'POST' && urlPath === '/api/user/init') {
+      if (PERSISTENCE !== 'redis') {
+        sendJson(res, 400, { error: '仅 Redis 运行模式支持用户初始化' });
+        return;
+      }
+      const body = await readJsonBody(req).catch(() => ({}));
+      const userId = String(body?.userId ?? 'test_user_001').trim();
+      const result = await globalRuntime.initializeUser(userId);
+      sendJson(res, 200, { userId, ...result });
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/history') {
+      if (PERSISTENCE !== 'redis') {
+        sendJson(res, 400, { error: '仅 Redis 运行模式提供服务端历史' });
+        return;
+      }
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const sessionId = url.searchParams.get('sessionId') ?? '';
+      const limit = Number(url.searchParams.get('limit') ?? 40);
+      sendJson(res, 200, {
+        sessionId,
+        messages: sessionId ? await globalRuntime.getMessages(sessionId, limit) : [],
       });
       return;
     }

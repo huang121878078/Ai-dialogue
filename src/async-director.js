@@ -82,7 +82,7 @@ function extractJson(text) {
  * @param {{ client: object, stateManager: object, memoryStore?: object, emit?: Function,
  *          logDir?: string, onUpdate?: Function }} options
  */
-export function createAsyncDirector({ client, stateManager, memoryStore, emit = () => {}, logDir, onUpdate }) {
+export function createAsyncDirector({ client, stateManager, memoryStore, emit = () => {}, logDir, onUpdate, queueAdapter = null }) {
   /** @type {Array<object>} 待处理事件（单队列，按入队顺序） */
   const queue = [];
   let running = false;
@@ -199,13 +199,19 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
    * @param {object} event
    */
   function enqueue(event) {
+    // 真实 Redis 模式：直接投递到可靠队列（Stream），进程内队列不再参与
+    if (queueAdapter?.enqueue) return queueAdapter.enqueue(event);
     queue.push(event);
     // 让本轮 SSE done / res.end 先完成，再启动后台分析
     setImmediate(() => { pump().catch(() => {}); });
     return { queued: true, queueSize: queue.length };
   }
 
-  return { enqueue, idle, getDeadLetters: () => deadLetters.slice(), getQueueSize: () => queue.length };
+  return {
+    enqueue, analyze, idle,
+    getDeadLetters: () => deadLetters.slice(),
+    getQueueSize: () => queue.length,
+  };
 }
 
 /** 导出 schema 供单测校验结构 */

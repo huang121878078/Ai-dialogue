@@ -75,6 +75,30 @@ test('换话题：状态区与历史区都没有旧话题残留', async () => {
   assert.equal(result.historySelection.selected.length, 0);
 });
 
+test('话题 A → B → A：旧话题重新进入 Prompt，中间话题不进入', async () => {
+  const client = makeClient();
+  let history = [];
+  const run = async (message) => {
+    const r = await runRealtimeTurn({
+      client, data, message, history, userId: 'u', sessionId: 'roundtrip', logDir: DIR,
+    });
+    history = [
+      ...history,
+      { role: 'user', content: message },
+      { role: 'assistant', content: r.reply },
+    ];
+    return r;
+  };
+  await run('我最近在准备露营的东西');
+  await run('今天写代码写得很顺');
+  const third = await run('露营的东西准备得怎么样了');
+
+  const s = sectionsOf(client.calls[2]);
+  assert.ok(/露营/.test(s.history), `旧话题应重新召回：${s.history}`);
+  assert.ok(!/写代码/.test(s.history), `中间话题不应进入：${s.history}`);
+  assert.equal(third.historySelection.selected.length > 0, true);
+});
+
 test('用户重新自述该状况时，状态与历史都能恢复', async () => {
   const sm = createStateManager({ filePath: path.join(DIR, 's2.json') });
   sm.apply({ userId: 'u', turnId: 't1', sequence: 1, eventId: 'e1', candidates: [
@@ -85,12 +109,14 @@ test('用户重新自述该状况时，状态与历史都能恢复', async () =>
     { role: 'user', content: '我身体不太舒服' },
     { role: 'assistant', content: '那今天少折腾点' },
   ];
-  await runRealtimeTurn({
+  const result = await runRealtimeTurn({
     client, data, message: '我今天身体还是不太舒服', history, userId: 'u',
     sessionId: 'pollution2', stateManager: sm, logDir: DIR,
   });
   const s = sectionsOf(client.calls[0]);
   assert.ok(/身体/.test(s.states), `状态应恢复：${s.states}`);
+  assert.ok(result.historySelection.selected.length > 0, '历史应被重新召回');
+  assert.ok(/身体/.test(s.history), `历史区应恢复：${s.history}`);
 });
 
 test('主体隔离：用户问角色自身时不注入用户记忆', async () => {

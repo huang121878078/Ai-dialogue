@@ -57,7 +57,7 @@ function timeContext(now) {
  * @param {{ data: object, message: string, history?: Array<object>, states?: Array<object>,
  *          sessionId?: string, turnId?: string, sequence?: number, userId?: string,
  *          now?: Date, maxHistoryRounds?: number, maxDynamicChars?: number,
- *          memories?: Array<object>, characterContext?: object }} params
+ *          memories?: Array<object>, characterContext?: object, historyNote?: string }} params
  * @returns {{ messages: Array<{role:string,content:string}>, snapshot: object }}
  */
 export function assembleContext({
@@ -67,6 +67,7 @@ export function assembleContext({
   states = [],
   memories = [],
   characterContext = null,
+  historyNote = '',
   sessionId = 'session_default',
   turnId = 'turn_000',
   sequence = 0,
@@ -102,7 +103,7 @@ export function assembleContext({
     characterContext?.text
       ? `## 角色认知（你自己的；素材不是任务清单）\n${characterContext.text}`
       : null,
-    `## 近期对话（本轮之前）\n${renderHistory(history, maxHistoryRounds)}`,
+    `## 近期对话（本轮之前）\n${historyNote ? `${historyNote}\n` : ''}${renderHistory(history, maxHistoryRounds)}`,
     `## 用户最新消息\n${message}`,
   ].filter(Boolean);
 
