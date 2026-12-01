@@ -16,9 +16,11 @@ import { createNebulaClient } from './nebula-client.js';
 import { toConversationView, retrieveKnowledge } from './learning/store.js';
 import { createStateManager } from './state-manager.js';
 import { createAsyncDirector } from './async-director.js';
+import { createEpisodicMemory } from './episodic-memory.js';
 
-/** S 模式（低延迟新架构）的持续状态与异步 Director */
+/** S 模式（低延迟新架构）的持续状态、情景记忆与异步 Director */
 let globalStateManager = null;
+let globalMemoryStore = null;
 let globalDirector = null;
 
 let globalMem0Client = null;
@@ -92,14 +94,15 @@ async function loadStaticData() {
   //                  经 toConversationView 映射（只暴露已审核状态，不含候选研究结果）
   let effectiveCharacterState = characterState;
   let characterKnowledge = { items: [] };
+  let characterBeliefs = { beliefs: [] };
   const stateSource = (process.env.CHARACTER_STATE_SOURCE ?? 'static').trim().toLowerCase();
   if (stateSource === 'learning') {
     try {
       const learningState = await readJson('character/character_state.json');
-      const learningBeliefs = await readJson('character/character_beliefs.json');
+      characterBeliefs = await readJson('character/character_beliefs.json');
       // 角色知识：全量加载（数量小），每轮由 retrieveKnowledge 按话题检索后再注入 Generator
       characterKnowledge = await readJson('character/character_knowledge.json');
-      const view = toConversationView(learningState, learningBeliefs, characterKnowledge);
+      const view = toConversationView(learningState, characterBeliefs, characterKnowledge);
       // 学习系统尚未产生任何演化（version 0）时保持手写基线，避免空状态让 E 模式"失忆"
       if (Number(learningState.version ?? 0) > 0 && view.currentOpinions.length + view.currentInterests.length > 0) {
         effectiveCharacterState = view;
@@ -114,6 +117,15 @@ async function loadStaticData() {
     }
   }
 
+  // S 模式始终需要角色观点（即使 E 模式用 static 角色状态）
+  if (!characterBeliefs.beliefs?.length) {
+    try {
+      characterBeliefs = await readJson('character/character_beliefs.json');
+    } catch {
+      /* 没有观点库就按空处理 */
+    }
+  }
+
   return {
     persona,
     userProfile,
@@ -122,6 +134,8 @@ async function loadStaticData() {
     relationship,
     characterCore,
     characterState: effectiveCharacterState,
+    // S 模式 CharacterContextAssembler 用：角色观点 / 角色知识（只暴露已提交内容）
+    characterBeliefs,
     // 角色知识库（E 模式运行时按话题检索注入；不含候选/未审核内容）
     characterKnowledge: characterKnowledge.items ?? [],
   };
@@ -281,6 +295,7 @@ async function handleChat(req, res, client, data) {
       toolOptions: { iqsApiKey: process.env.IQS_API_KEY },
       // S 模式：持续状态与异步 Director（其余模式忽略）
       stateManager: globalStateManager,
+      memoryStore: globalMemoryStore,
       director: globalDirector,
       sessionId: typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : 'session_default',
       userId: typeof userId === 'string' && userId.trim() ? userId.trim() : 'default',
@@ -306,7 +321,13 @@ async function main() {
   // 实时链路只读 getStates()；Director 的 LLM 调用发生在 SSE done 之后。
   const stateFile = process.env.STATE_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'user-states.json');
   globalStateManager = createStateManager({ filePath: stateFile });
-  globalDirector = createAsyncDirector({ client, stateManager: globalStateManager });
+  globalMemoryStore = createEpisodicMemory({
+    filePath: process.env.EPISODIC_MEMORY_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'episodic-memories.jsonl'),
+    staticMemories: data.memories ?? [],
+  });
+  globalDirector = createAsyncDirector({
+    client, stateManager: globalStateManager, memoryStore: globalMemoryStore,
+  });
 
   // Mem0 长记忆客户端（复用 Yodada 的自建 Mem0 服务；未配置三项 env 时为 null → 用静态记忆）
   globalMem0Client = createMem0Client({

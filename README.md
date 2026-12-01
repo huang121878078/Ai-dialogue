@@ -99,12 +99,27 @@ A/B/C/D/E 使用同一套静态数据与人格，仅注入方式与流程不同�
 
 S 模式前端新增「状态」面板，可直接查看异步沉淀的结果；指标面板显示模型 TTFT / 端到端首字 / 上下文组装耗时 / Prompt Cache 命中 token。
 
+### S2 针对性修正（对话质量评审后）
+
+按评审意见做的五处修改，没有推翻 S 模式架构：
+
+1. **角色五层化**：`data/persona.json` 改为 Identity / Personality / Preferences / CharacterState / voice 五层；`character_core.json` 的「明确承认 AI 身份」改为统一的「不主动披露、被追问时如实说明」规则，消除与 persona 的冲突。
+2. **Prompt 去硬约束**：`prompts/realtime.system.md` 删掉「每段 25–45 字 / 最多一个问句 / 第一句绝对不提感冒」，改为相关性判断与表达倾向；补事实边界（不临时编造书名、地点、亲身经历）。
+3. **角色认知接入**：新增 `src/character-context.js`，按话题检索角色兴趣 / 观点 / 知识 / 偏好 / 当前关注；-user 认知与角色认知分区注入，稳定层固定、其他按相关性选择。
+4. **记忆闭环**：新增 `src/episodic-memory.js`，Director 的 `memoryCandidates` / `summaryUpdate` 落盘（`data/runtime/episodic-memories.jsonl`），下一轮按话题检索 top 3 注入；静态 `data/memories.json` 与新增记忆共用检索接口。
+5. **状态更新策略**：`state-manager.js` 增加 confirm 置信度强化、低置信度新值只标 uncertain 不覆盖高置信状态。
+
 自测命令：
 
 ```bash
-npm run test:realtime   # 15 个确定性单测（状态生命周期、乱序、上下文快照、实时链路一次调用）
+npm run test:realtime   # 22 个确定性单测（含角色认知检索、记忆闭环、乱序与状态冲突）
 npm run live:smoke      # 真实调用 DeepSeek，跑感冒→股票→康复→纠正→乱序 10 项断言
+npm run review:dialogue # 真实 9 轮对话评审，输出 results/dialogue-review-*.jsonl
 ```
+
+`review:dialogue` 的 JSONL 每轮一行，包含：用户输入 / 回复 / **完整 Generator Prompt** / 注入的用户状态与记忆 / 角色认知快照 / 异步 Director 结果与状态提交 / TTFT 指标。评审脚本每轮从干净状态启动，避免上一轮演练污染证据。
+
+> 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）；模型偶尔会泛化出未记录的角色阅读状态（如「一本讲城市和人的书」），但未再编造具体书名。这两项需要后续用真实用户数据继续观察，不建议先靠加更多硬规则压掉。
 
 ### 对话质量约束（回复形态 + 机器自检）
 

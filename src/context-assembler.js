@@ -57,7 +57,7 @@ function timeContext(now) {
  * @param {{ data: object, message: string, history?: Array<object>, states?: Array<object>,
  *          sessionId?: string, turnId?: string, sequence?: number, userId?: string,
  *          now?: Date, maxHistoryRounds?: number, maxDynamicChars?: number,
- *          memories?: Array<object> }} params
+ *          memories?: Array<object>, characterContext?: object }} params
  * @returns {{ messages: Array<{role:string,content:string}>, snapshot: object }}
  */
 export function assembleContext({
@@ -66,6 +66,7 @@ export function assembleContext({
   history = [],
   states = [],
   memories = [],
+  characterContext = null,
   sessionId = 'session_default',
   turnId = 'turn_000',
   sequence = 0,
@@ -74,12 +75,20 @@ export function assembleContext({
   maxHistoryRounds = DEFAULT_HISTORY_ROUNDS,
   maxDynamicChars = DEFAULT_MAX_DYNAMIC_CHARS,
 }) {
-  // 固定前缀：规则 + 稳定角色画像。不放时间/状态/历史，确保缓存稳定。
+  // 固定前缀：交互规则 + 角色稳定层（身份/性格/表达倾向）+ 用户稳定画像。
+  // 不放时间/状态/历史/话题相关的角色认知，确保 Prompt Cache 前缀稳定。
+  const persona = data.persona ?? {};
+  const stablePersona = {
+    name: persona.name,
+    role: persona.role,
+    positioning: persona.positioning,
+    voice: persona.voice,
+  };
   const system = [
     fixedRules(),
     '',
-    '## 你的人格设定（稳定，不随对话变化）',
-    JSON.stringify(data.persona ?? {}, null, 2),
+    '## 角色稳定层（身份边界 / 性格 / 表达倾向，每轮不变）',
+    JSON.stringify(stablePersona, null, 2),
     '',
     '## 用户画像（长期稳定信息，未提及不要主动抖出来）',
     JSON.stringify(data.userProfile ?? {}, null, 2),
@@ -88,18 +97,22 @@ export function assembleContext({
   const dynamicBlocks = [
     timeContext(now),
     `## 用户持续状态（仍有效，但不相关就不要提）\n${renderStates(states)}`,
-    `## 相关长期记忆（少量）\n${renderMemories(memories)}`,
+    `## 相关长期记忆（少量，属于用户）\n${renderMemories(memories)}`,
+    // 角色认知由 CharacterContextAssembler 按话题筛选后注入，与用户认知分区隔离
+    characterContext?.text
+      ? `## 角色认知（你自己的；素材不是任务清单）\n${characterContext.text}`
+      : null,
     `## 近期对话（本轮之前）\n${renderHistory(history, maxHistoryRounds)}`,
     `## 用户最新消息\n${message}`,
-  ];
+  ].filter(Boolean);
 
-  // 预算控制：优先保证时间/状态/当前消息，历史超长时从最早的轮次开始裁。
+  // 预算控制：时间/状态/角色认知/当前消息优先，历史超长时从最早的轮次开始裁。
   let user = dynamicBlocks.join('\n\n');
   if (user.length > maxDynamicChars) {
-    const fixed = dynamicBlocks.slice(0, 3).join('\n\n');
-    const current = dynamicBlocks[4];
+    const current = dynamicBlocks.at(-1);
+    let hist = dynamicBlocks.at(-2);
+    const fixed = dynamicBlocks.slice(0, -2).join('\n\n');
     const budget = Math.max(200, maxDynamicChars - fixed.length - current.length - 4);
-    let hist = dynamicBlocks[3];
     while (hist.length > budget && hist.length > 40) {
       const lines = hist.split('\n');
       if (lines.length <= 3) break;
@@ -117,6 +130,9 @@ export function assembleContext({
     personaVersion: data.personaVersion ?? 'persona_v1',
     stateVersion: data.stateVersion ?? 0,
     summaryVersion: data.summaryVersion ?? 0,
+    characterVersion: characterContext?.version ?? 0,
+    characterCounts: characterContext?.counts ?? null,
+    memoryCount: Array.isArray(memories) ? memories.length : 0,
     messageWindowStartSequence: Math.max(0, sequence - Math.min(history.length, maxHistoryRounds * 2)),
     messageWindowEndSequence: sequence,
     assembledAt: now.toISOString(),

@@ -1,6 +1,7 @@
 node_modules/
 .env
 results/*.jsonl
+results/review-runtime/
 # Nebula 本地记忆库（运行时生成，可用 node scripts/seed-nebula.js 从 data/memories.json 重灌）
 data/nebula/
 # S 模式运行时持续状态（实验产生，非源码）

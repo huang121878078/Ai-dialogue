@@ -134,13 +134,30 @@ export function createStateManager({ filePath = null, now = () => new Date() } =
         continue;
       }
 
+      // 更新策略：同 key 的新值与高置信 active 状态冲突、且新值证据更弱 → 只标 uncertain，不直接覆盖
+      let effectiveStatus = status;
+      let effectiveConf = conf;
+      const changed = Boolean(existing && existing.value !== value);
+      const destructive = ['resolve', 'retract', 'expire'].includes(operation);
+      if (changed && !destructive && existing.status === 'active' && existing.confidence >= 0.8 && conf < existing.confidence) {
+        effectiveStatus = 'uncertain';
+        store.conflicts.push({
+          at: timestamp, stateId: id, incomingSequence: seq,
+          existingSequence: existing.lastSequence, turnId, reason: 'low_confidence_overwrite',
+        });
+      }
+      // 多次确认强化置信度（上限 1）
+      if (operation === 'confirm' && existing) {
+        effectiveConf = Math.min(1, Math.max(conf, existing.confidence) + 0.02);
+      }
+
       let next;
       if (existing) {
         next = {
           ...existing,
           value,
-          status: conf < MIN_CONFIDENCE ? 'uncertain' : status,
-          confidence: conf,
+          status: effectiveConf < MIN_CONFIDENCE ? 'uncertain' : effectiveStatus,
+          confidence: effectiveConf,
           importance: Number.isFinite(Number(raw.importance)) ? Number(raw.importance) : existing.importance,
           source: { type: raw.sourceType ?? 'user_explicit_statement', turnId, sequence: seq, sessionId },
           updatedAt: timestamp,

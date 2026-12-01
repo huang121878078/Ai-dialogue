@@ -79,10 +79,10 @@ function extractJson(text) {
 }
 
 /**
- * @param {{ client: object, stateManager: object, emit?: Function, logDir?: string,
- *          onUpdate?: Function }} options
+ * @param {{ client: object, stateManager: object, memoryStore?: object, emit?: Function,
+ *          logDir?: string, onUpdate?: Function }} options
  */
-export function createAsyncDirector({ client, stateManager, emit = () => {}, logDir, onUpdate }) {
+export function createAsyncDirector({ client, stateManager, memoryStore, emit = () => {}, logDir, onUpdate }) {
   /** @type {Array<object>} 待处理事件（单队列，按入队顺序） */
   const queue = [];
   let running = false;
@@ -148,12 +148,24 @@ export function createAsyncDirector({ client, stateManager, emit = () => {}, log
       candidates,
     });
 
+    // S2：memoryCandidates / summaryUpdate 不再只是返回值，落盘供下一轮检索
+    const memoryWrite = memoryStore
+      ? memoryStore.add({
+          userId: event.userId,
+          eventId: event.eventId ?? `${event.sessionId}:${event.turnId}`,
+          turnId: event.turnId,
+          candidates: parsed.memoryCandidates ?? [],
+          summaryUpdate: parsed.summaryUpdate ?? null,
+        })
+      : { added: 0, skipped: 'no_store' };
+
     const payload = {
       turnId: event.turnId,
       sequence: event.sequence,
       commit,
       summaryUpdate: parsed.summaryUpdate ?? null,
       memoryCandidates: parsed.memoryCandidates ?? [],
+      memoryWrite,
       latencyMs: Date.now() - startedAt,
       tokens: { input: res.promptTokens ?? 0, output: res.completionTokens ?? 0 },
     };

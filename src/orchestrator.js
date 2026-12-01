@@ -119,7 +119,7 @@ function initMetrics(mode) {
  *   logDir：JSONL 日志目录（缺省 results/）；测试传临时目录可避免污染真实实验日志
  * @returns {Promise<{reply: string, brief: object|null, validation: object|null, metrics: object, loggerFile: string}>}
  */
-export async function runTurn({ client, data, message, history = [], mode, emit = () => {}, externalSignal, includeThinking = false, enableSearch = false, logDir, decisionConfig, mem0Client, companionMemClient, nebulaClient, toolOptions = {}, stateManager, director, sessionId, userId, sequence }) {
+export async function runTurn({ client, data, message, history = [], mode, emit = () => {}, externalSignal, includeThinking = false, enableSearch = false, logDir, decisionConfig, mem0Client, companionMemClient, nebulaClient, toolOptions = {}, stateManager, memoryStore, director, sessionId, userId, sequence }) {
   if (!VALID_MODES.includes(mode)) {
     throw new Error(`无效的实验模式：${mode}（只支持 A / B / C / D / E / R / S）`);
   }
@@ -132,7 +132,7 @@ export async function runTurn({ client, data, message, history = [], mode, emit 
   if (mode === 'S') {
     return runRealtimeTurn({
       client, data, message, history, sessionId, userId, sequence,
-      stateManager, director, emit, externalSignal, includeThinking, logDir,
+      stateManager, memoryStore, director, emit, externalSignal, includeThinking, logDir,
     });
   }
 
