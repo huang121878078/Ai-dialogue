@@ -229,7 +229,7 @@ test('异步 Director：状态读取、提交与记忆写入都真正 await', as
         content: JSON.stringify({
           stateChanges: [{ operation: 'confirm', category: 'profile', key: 'city', value: '用户在杭州', confidence: 0.9, importance: 0.7, durationType: 'long_term' }],
           summaryUpdate: null,
-          memoryCandidates: [{ content: '用户住在杭州', reason: '用户自述' }, { content: '用户喜欢西湖', reason: '用户自述' }],
+          memoryCandidates: [{ content: '用户住在杭州', reason: '用户自述', confidence: 0.96, evidence: '我住在杭州' }, { content: '用户喜欢西湖', reason: '用户自述', confidence: 0.96, evidence: '我喜欢西湖' }],
         }),
         promptTokens: 10, completionTokens: 10,
       };
