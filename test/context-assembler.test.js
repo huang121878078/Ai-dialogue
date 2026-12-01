@@ -76,3 +76,37 @@ test('超长历史按最早轮次裁剪，当前消息与状态绝不被裁掉',
   assert.ok(!user.includes('历史消息0'), '最早的历史应被裁掉');
   assert.ok(snapshot.dynamicChars <= 1200 + 200, `动态层过长：${snapshot.dynamicChars}`);
 });
+
+test('变化中的用户认知不污染固定前缀，并进入动态上下文', () => {
+  const first = assembleContext({
+    data: {
+      ...data,
+      userProfile: { nickname: '阿哲', interests: ['科幻'] },
+      emotion: { recentEmotion: '疲惫', trend: '近期压力偏高', confidence: 0.9 },
+      relationship: { stage: '熟悉朋友', familiarity: 0.7 },
+      summary: '用户正在准备一个新的陪伴产品项目',
+    },
+    message: '今天继续聊聊',
+    now,
+  });
+  const second = assembleContext({
+    data: {
+      ...data,
+      userProfile: { nickname: '小哲', interests: ['音乐'] },
+      emotion: { recentEmotion: '开心', trend: '状态好转', confidence: 0.9 },
+      relationship: { stage: '熟悉朋友', familiarity: 0.8 },
+      summary: '用户最近开始学习吉他',
+    },
+    message: '今天继续聊聊',
+    now,
+  });
+
+  assert.equal(first.messages[0].content, second.messages[0].content,
+    '用户运行时认知变化不应改变固定 system 前缀');
+  const dynamic = first.messages[1].content;
+  assert.ok(dynamic.includes('阿哲'));
+  assert.ok(dynamic.includes('疲惫'));
+  assert.ok(dynamic.includes('熟悉朋友'));
+  assert.ok(dynamic.includes('用户正在准备一个新的陪伴产品项目'));
+  assert.ok(!first.messages[0].content.includes('阿哲'));
+});
