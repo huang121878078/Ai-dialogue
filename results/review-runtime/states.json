@@ -1,0 +1,241 @@
+{
+  "version": 9,
+  "users": {
+    "review_user": {
+      "states": {
+        "physical_condition:low_mood_life_meaning": {
+          "stateId": "physical_condition:low_mood_life_meaning",
+          "userId": "review_user",
+          "category": "physical_condition",
+          "key": "low_mood_life_meaning",
+          "value": "用户最近感觉生活挺没意思的，情绪偏低落，具体原因尚未明确",
+          "status": "active",
+          "confidence": 0.85,
+          "importance": 0.8,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_001",
+            "sequence": 1,
+            "sessionId": "dialogue_review"
+          },
+          "createdAt": "2026-12-01T07:22:39.060Z",
+          "updatedAt": "2026-12-01T07:22:39.060Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 1,
+          "metadata": {
+            "durationType": "temporary"
+          },
+          "history": [
+            {
+              "turnId": "turn_001",
+              "sequence": 1,
+              "operation": "create",
+              "value": "用户最近感觉生活挺没意思的，情绪偏低落，具体原因尚未明确",
+              "status": "active",
+              "at": "2026-12-01T07:22:39.060Z"
+            }
+          ]
+        },
+        "preference:sci_fi_movies_boring": {
+          "stateId": "preference:sci_fi_movies_boring",
+          "userId": "review_user",
+          "category": "preference",
+          "key": "sci_fi_movies_boring",
+          "value": "用户改主意了，不再觉得科幻无聊，反而觉得科幻挺有意思",
+          "status": "retracted",
+          "confidence": 0.92,
+          "importance": 0.5,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_008",
+            "sequence": 8,
+            "sessionId": "dialogue_review"
+          },
+          "createdAt": "2026-12-01T07:22:44.796Z",
+          "updatedAt": "2026-12-01T07:22:52.416Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 2,
+          "lastSequence": 8,
+          "metadata": {
+            "durationType": "long_term"
+          },
+          "history": [
+            {
+              "turnId": "turn_004",
+              "sequence": 4,
+              "operation": "create",
+              "value": "用户觉得科幻电影都挺无聊的",
+              "status": "active",
+              "at": "2026-12-01T07:22:44.796Z"
+            },
+            {
+              "turnId": "turn_008",
+              "sequence": 8,
+              "operation": "retract",
+              "value": "用户改主意了，不再觉得科幻无聊，反而觉得科幻挺有意思",
+              "status": "retracted",
+              "at": "2026-12-01T07:22:52.416Z"
+            }
+          ]
+        },
+        "physical_condition:recent_illness": {
+          "stateId": "physical_condition:recent_illness",
+          "userId": "review_user",
+          "category": "physical_condition",
+          "key": "recent_illness",
+          "value": "用户前几天感冒了，目前还没完全好",
+          "status": "active",
+          "confidence": 0.95,
+          "importance": 0.7,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_005",
+            "sequence": 5,
+            "sessionId": "dialogue_review"
+          },
+          "createdAt": "2026-12-01T07:22:46.402Z",
+          "updatedAt": "2026-12-01T07:22:46.402Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 5,
+          "metadata": {
+            "durationType": "temporary"
+          },
+          "history": [
+            {
+              "turnId": "turn_005",
+              "sequence": 5,
+              "operation": "create",
+              "value": "用户前几天感冒了，目前还没完全好",
+              "status": "active",
+              "at": "2026-12-01T07:22:46.402Z"
+            }
+          ]
+        },
+        "interest_focus:stock_watch": {
+          "stateId": "interest_focus:stock_watch",
+          "userId": "review_user",
+          "category": "interest_focus",
+          "key": "stock_watch",
+          "value": "用户关注股票行情，今天股票下跌让用户感到烦躁",
+          "status": "active",
+          "confidence": 0.85,
+          "importance": 0.5,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_006",
+            "sequence": 6,
+            "sessionId": "dialogue_review"
+          },
+          "createdAt": "2026-12-01T07:22:48.087Z",
+          "updatedAt": "2026-12-01T07:22:48.087Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 6,
+          "metadata": {
+            "durationType": "temporary"
+          },
+          "history": [
+            {
+              "turnId": "turn_006",
+              "sequence": 6,
+              "operation": "create",
+              "value": "用户关注股票行情，今天股票下跌让用户感到烦躁",
+              "status": "active",
+              "at": "2026-12-01T07:22:48.087Z"
+            }
+          ]
+        },
+        "preference:sci_fi_interesting": {
+          "stateId": "preference:sci_fi_interesting",
+          "userId": "review_user",
+          "category": "preference",
+          "key": "sci_fi_interesting",
+          "value": "用户觉得科幻挺有意思的（此前认为科幻无聊，现已改主意）",
+          "status": "active",
+          "confidence": 0.9,
+          "importance": 0.5,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_008",
+            "sequence": 8,
+            "sessionId": "dialogue_review"
+          },
+          "createdAt": "2026-12-01T07:22:52.416Z",
+          "updatedAt": "2026-12-01T07:22:52.416Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 8,
+          "metadata": {
+            "durationType": "long_term"
+          },
+          "history": [
+            {
+              "turnId": "turn_008",
+              "sequence": 8,
+              "operation": "create",
+              "value": "用户觉得科幻挺有意思的（此前认为科幻无聊，现已改主意）",
+              "status": "active",
+              "at": "2026-12-01T07:22:52.416Z"
+            }
+          ]
+        }
+      },
+      "lastSequence": 8
+    }
+  },
+  "processedEvents": {
+    "dialogue_review:turn_001": {
+      "turnId": "turn_001",
+      "sequence": 1,
+      "at": "2026-12-01T07:22:39.060Z"
+    },
+    "dialogue_review:turn_002": {
+      "turnId": "turn_002",
+      "sequence": 2,
+      "at": "2026-12-01T07:22:40.961Z"
+    },
+    "dialogue_review:turn_003": {
+      "turnId": "turn_003",
+      "sequence": 3,
+      "at": "2026-12-01T07:22:43.210Z"
+    },
+    "dialogue_review:turn_004": {
+      "turnId": "turn_004",
+      "sequence": 4,
+      "at": "2026-12-01T07:22:44.796Z"
+    },
+    "dialogue_review:turn_005": {
+      "turnId": "turn_005",
+      "sequence": 5,
+      "at": "2026-12-01T07:22:46.402Z"
+    },
+    "dialogue_review:turn_006": {
+      "turnId": "turn_006",
+      "sequence": 6,
+      "at": "2026-12-01T07:22:48.087Z"
+    },
+    "dialogue_review:turn_007": {
+      "turnId": "turn_007",
+      "sequence": 7,
+      "at": "2026-12-01T07:22:50.195Z"
+    },
+    "dialogue_review:turn_008": {
+      "turnId": "turn_008",
+      "sequence": 8,
+      "at": "2026-12-01T07:22:52.416Z"
+    },
+    "dialogue_review:turn_009": {
+      "turnId": "turn_009",
+      "sequence": 9,
+      "at": "2026-12-01T07:22:53.368Z"
+    }
+  },
+  "conflicts": []
+}

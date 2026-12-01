@@ -1,0 +1,359 @@
+{
+  "version": 12,
+  "users": {
+    "test_user_001": {
+      "states": {
+        "life_event:late_overtime_home": {
+          "stateId": "life_event:late_overtime_home",
+          "userId": "test_user_001",
+          "category": "life_event",
+          "key": "late_overtime_home",
+          "value": "用户刚加完班到家，很晚才到家，疲惫地瘫在沙发上刷手机",
+          "status": "active",
+          "confidence": 0.92,
+          "importance": 0.5,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_002",
+            "sequence": 2,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:17.673Z",
+          "updatedAt": "2026-12-01T07:46:17.673Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 2,
+          "metadata": {
+            "durationType": "one_time"
+          },
+          "history": [
+            {
+              "turnId": "turn_002",
+              "sequence": 2,
+              "operation": "create",
+              "value": "用户刚加完班到家，很晚才到家，疲惫地瘫在沙发上刷手机",
+              "status": "active",
+              "at": "2026-12-01T07:46:17.673Z"
+            }
+          ]
+        },
+        "work_study:release_crunch": {
+          "stateId": "work_study:release_crunch",
+          "userId": "test_user_001",
+          "category": "work_study",
+          "key": "release_crunch",
+          "value": "用户最近在赶版本，天天很晚才下班回家，预计这周内还要持续",
+          "status": "active",
+          "confidence": 0.9,
+          "importance": 0.6,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_003",
+            "sequence": 3,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:20.820Z",
+          "updatedAt": "2026-12-01T07:46:20.820Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 3,
+          "metadata": {
+            "durationType": "temporary"
+          },
+          "history": [
+            {
+              "turnId": "turn_003",
+              "sequence": 3,
+              "operation": "create",
+              "value": "用户最近在赶版本，天天很晚才下班回家，预计这周内还要持续",
+              "status": "active",
+              "at": "2026-12-01T07:46:20.820Z"
+            }
+          ]
+        },
+        "interest_focus:music_band_wanqing": {
+          "stateId": "interest_focus:music_band_wanqing",
+          "userId": "test_user_001",
+          "category": "interest_focus",
+          "key": "music_band_wanqing",
+          "value": "用户最近耳机里循环的全是万青（万能青年旅店）的音乐，用来加班后回血放松",
+          "status": "active",
+          "confidence": 0.9,
+          "importance": 0.5,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_004",
+            "sequence": 4,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:24.794Z",
+          "updatedAt": "2026-12-01T07:46:24.794Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 4,
+          "metadata": {
+            "durationType": "temporary"
+          },
+          "history": [
+            {
+              "turnId": "turn_004",
+              "sequence": 4,
+              "operation": "create",
+              "value": "用户最近耳机里循环的全是万青（万能青年旅店）的音乐，用来加班后回血放松",
+              "status": "active",
+              "at": "2026-12-01T07:46:24.794Z"
+            }
+          ]
+        },
+        "interest_focus:music_album_loop": {
+          "stateId": "interest_focus:music_album_loop",
+          "userId": "test_user_001",
+          "category": "interest_focus",
+          "key": "music_album_loop",
+          "value": "用户前阵子把《冀西南林路行》（万青专辑）整张循环了一礼拜",
+          "status": "active",
+          "confidence": 0.85,
+          "importance": 0.4,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_005",
+            "sequence": 5,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:29.777Z",
+          "updatedAt": "2026-12-01T07:46:29.777Z",
+          "lastConfirmedAt": null,
+          "expiresAt": null,
+          "version": 1,
+          "lastSequence": 5,
+          "metadata": {
+            "durationType": "one_time"
+          },
+          "history": [
+            {
+              "turnId": "turn_005",
+              "sequence": 5,
+              "operation": "create",
+              "value": "用户前阵子把《冀西南林路行》（万青专辑）整张循环了一礼拜",
+              "status": "active",
+              "at": "2026-12-01T07:46:29.777Z"
+            }
+          ]
+        },
+        "interest_focus:guitar_background": {
+          "stateId": "interest_focus:guitar_background",
+          "userId": "test_user_001",
+          "category": "interest_focus",
+          "key": "guitar_background",
+          "value": "用户以前弹吉他，以民谣为主，偶尔扒摇滚谱；最近扒万青那几首最上头，扒到一半越扒越乱，最后干脆自己瞎改着弹",
+          "status": "uncertain",
+          "confidence": 0.9400000000000001,
+          "importance": 0.6,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_007",
+            "sequence": 7,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:29.777Z",
+          "updatedAt": "2026-12-01T07:46:38.091Z",
+          "lastConfirmedAt": "2026-12-01T07:46:38.091Z",
+          "expiresAt": null,
+          "version": 3,
+          "lastSequence": 7,
+          "metadata": {
+            "durationType": "long_term"
+          },
+          "history": [
+            {
+              "turnId": "turn_005",
+              "sequence": 5,
+              "operation": "create",
+              "value": "用户以前弹过吉他，但已经好久没碰了",
+              "status": "active",
+              "at": "2026-12-01T07:46:29.777Z"
+            },
+            {
+              "turnId": "turn_006",
+              "sequence": 6,
+              "operation": "confirm",
+              "value": "用户以前弹吉他，以民谣为主，偶尔扒摇滚谱；最近有点想把吉他翻出来重新弹",
+              "status": "active",
+              "at": "2026-12-01T07:46:33.618Z"
+            },
+            {
+              "turnId": "turn_007",
+              "sequence": 7,
+              "operation": "confirm",
+              "value": "用户以前弹吉他，以民谣为主，偶尔扒摇滚谱；最近扒万青那几首最上头，扒到一半越扒越乱，最后干脆自己瞎改着弹",
+              "status": "active",
+              "at": "2026-12-01T07:46:38.091Z"
+            }
+          ]
+        },
+        "life_event:pet_cat_zhima": {
+          "stateId": "life_event:pet_cat_zhima",
+          "userId": "test_user_001",
+          "category": "life_event",
+          "key": "pet_cat_zhima",
+          "value": "用户养了一只猫叫芝麻；芝麻半夜满屋跑酷（客厅冲到卧室来回冲），逗猫棒玩两下就躺平装死，半夜又满血复活",
+          "status": "active",
+          "confidence": 0.97,
+          "importance": 0.7,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_008",
+            "sequence": 8,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:38.091Z",
+          "updatedAt": "2026-12-01T07:46:42.380Z",
+          "lastConfirmedAt": "2026-12-01T07:46:42.380Z",
+          "expiresAt": null,
+          "version": 2,
+          "lastSequence": 8,
+          "metadata": {
+            "durationType": "long_term"
+          },
+          "history": [
+            {
+              "turnId": "turn_007",
+              "sequence": 7,
+              "operation": "create",
+              "value": "用户养了一只猫，名字叫芝麻；最近猫半夜老闹腾",
+              "status": "active",
+              "at": "2026-12-01T07:46:38.091Z"
+            },
+            {
+              "turnId": "turn_008",
+              "sequence": 8,
+              "operation": "confirm",
+              "value": "用户养了一只猫叫芝麻；芝麻半夜满屋跑酷（客厅冲到卧室来回冲），逗猫棒玩两下就躺平装死，半夜又满血复活",
+              "status": "active",
+              "at": "2026-12-01T07:46:42.380Z"
+            }
+          ]
+        },
+        "plan:cat_enrichment_try": {
+          "stateId": "plan:cat_enrichment_try",
+          "userId": "test_user_001",
+          "category": "plan",
+          "key": "cat_enrichment_try",
+          "value": "用户计划今晚先拿猫芝麻做实验（藏猫粮、纸箱挖洞等环境丰富度方式），成了会回来汇报",
+          "status": "active",
+          "confidence": 0.9400000000000001,
+          "importance": 0.45,
+          "source": {
+            "type": "user_explicit_statement",
+            "turnId": "turn_011",
+            "sequence": 11,
+            "sessionId": "sim_1796111171348"
+          },
+          "createdAt": "2026-12-01T07:46:46.905Z",
+          "updatedAt": "2026-12-01T07:46:52.933Z",
+          "lastConfirmedAt": "2026-12-01T07:46:52.933Z",
+          "expiresAt": null,
+          "version": 2,
+          "lastSequence": 11,
+          "metadata": {
+            "durationType": "one_time"
+          },
+          "history": [
+            {
+              "turnId": "turn_009",
+              "sequence": 9,
+              "operation": "create",
+              "value": "用户计划今晚尝试藏猫粮、纸箱挖洞等方式给猫芝麻增加环境丰富度/消耗精力",
+              "status": "active",
+              "at": "2026-12-01T07:46:46.905Z"
+            },
+            {
+              "turnId": "turn_011",
+              "sequence": 11,
+              "operation": "confirm",
+              "value": "用户计划今晚先拿猫芝麻做实验（藏猫粮、纸箱挖洞等环境丰富度方式），成了会回来汇报",
+              "status": "active",
+              "at": "2026-12-01T07:46:52.933Z"
+            }
+          ]
+        }
+      },
+      "lastSequence": 11
+    }
+  },
+  "processedEvents": {
+    "sim_1796111171348:turn_001": {
+      "turnId": "turn_001",
+      "sequence": 1,
+      "at": "2026-12-01T07:46:13.468Z"
+    },
+    "sim_1796111171348:turn_002": {
+      "turnId": "turn_002",
+      "sequence": 2,
+      "at": "2026-12-01T07:46:17.673Z"
+    },
+    "sim_1796111171348:turn_003": {
+      "turnId": "turn_003",
+      "sequence": 3,
+      "at": "2026-12-01T07:46:20.820Z"
+    },
+    "sim_1796111171348:turn_004": {
+      "turnId": "turn_004",
+      "sequence": 4,
+      "at": "2026-12-01T07:46:24.794Z"
+    },
+    "sim_1796111171348:turn_005": {
+      "turnId": "turn_005",
+      "sequence": 5,
+      "at": "2026-12-01T07:46:29.777Z"
+    },
+    "sim_1796111171348:turn_006": {
+      "turnId": "turn_006",
+      "sequence": 6,
+      "at": "2026-12-01T07:46:33.618Z"
+    },
+    "sim_1796111171348:turn_007": {
+      "turnId": "turn_007",
+      "sequence": 7,
+      "at": "2026-12-01T07:46:38.091Z"
+    },
+    "sim_1796111171348:turn_008": {
+      "turnId": "turn_008",
+      "sequence": 8,
+      "at": "2026-12-01T07:46:42.380Z"
+    },
+    "sim_1796111171348:turn_009": {
+      "turnId": "turn_009",
+      "sequence": 9,
+      "at": "2026-12-01T07:46:46.905Z"
+    },
+    "sim_1796111171348:turn_010": {
+      "turnId": "turn_010",
+      "sequence": 10,
+      "at": "2026-12-01T07:46:49.874Z"
+    },
+    "sim_1796111171348:turn_011": {
+      "turnId": "turn_011",
+      "sequence": 11,
+      "at": "2026-12-01T07:46:52.933Z"
+    },
+    "sim_1796111171348:turn_012": {
+      "turnId": "turn_012",
+      "sequence": 12,
+      "at": "2026-12-01T07:46:55.387Z"
+    }
+  },
+  "conflicts": [
+    {
+      "at": "2026-12-01T07:46:38.091Z",
+      "stateId": "interest_focus:guitar_background",
+      "incomingSequence": 7,
+      "existingSequence": 6,
+      "turnId": "turn_007",
+      "reason": "low_confidence_overwrite"
+    }
+  ]
+}
