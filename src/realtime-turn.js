@@ -86,20 +86,20 @@ export async function runRealtimeTurn({
   try {
     // ---- 1. 上下文快照（无 LLM、无远程依赖） ----
     metrics.contextLoadStartAt = Date.now();
+    // 身份问题只需要角色自己的资料；不要把用户画像、情绪、关系、历史或摘要带入自我介绍。
+    const asksAboutIdentity = /(?:你(?:到底)?是谁|你叫什么(?:名字)?|你的名字|你是什么(?:身份|角色|模型)?|你是(?:个)?\s*(?:AI|人工智能|机器人|真人|人|模型)(?:吗)?|你是不是\s*(?:AI|人工智能|机器人|真人|人|模型))/i.test(String(message));
+    // 更广义的角色问题也不应拿用户记忆充当角色回答依据。
+    const asksAboutCharacter = asksAboutIdentity || /(?:你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
     // 完整状态仍在 StateManager；只把与当前话题相关的少量状态交给 Generator
     // 本地实现是同步的，Redis 实现是异步的——统一 await，两种实现都支持。
-    const allActiveStates = (await stateManager?.getStates(userId)) ?? [];
+    const allActiveStates = asksAboutIdentity ? [] : ((await stateManager?.getStates(userId)) ?? []);
     const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
     const states = asksAboutIdentity ? [] : stateSelection.selected;
-    const stateVersion = (await stateManager?.getVersion(userId)) ?? 0;
+    const stateVersion = asksAboutIdentity ? 0 : ((await stateManager?.getVersion(userId)) ?? 0);
     // 完整历史始终保留在存储层；本轮只带与当前话题相关的片段
     const historySelection = selectRelevantHistory({ history, message });
     const effectiveHistory = asksAboutIdentity ? [] : historySelection.selected;
 
-    // 身份问题只需要角色自己的资料；不要把用户画像、情绪、关系、历史或摘要带入自我介绍。
-    const asksAboutIdentity = /(?:你(?:到底)?是谁|你叫什么(?:名字)?|你的名字|你是什么(?:身份|角色|模型)?|你是(?:个)?\\s*(?:AI|人工智能|机器人|真人|人|模型)(?:吗)?|你是不是\\s*(?:AI|人工智能|机器人|真人|人|模型))/i.test(String(message));
-    // 更广义的角色问题也不应拿用户记忆充当角色回答依据。
-    const asksAboutCharacter = asksAboutIdentity || /(?:你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
     const memories = asksAboutCharacter
       ? []
