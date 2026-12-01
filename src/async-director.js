@@ -70,7 +70,7 @@ const STATE_CHANGE_SCHEMA = {
       },
     },
     emotionUpdate: {
-      type: 'object',
+      type: ['object', 'null'],
       properties: {
         recentEmotion: { type: ['string', 'null'] },
         trend: { type: ['string', 'null'] },
@@ -81,7 +81,6 @@ const STATE_CHANGE_SCHEMA = {
         confidence: { type: 'number', minimum: 0, maximum: 1 },
         evidence: { type: 'string' },
       },
-      type: ['object', 'null'],
       required: ['recentEmotion', 'trend', 'valence', 'intensity', 'cause', 'expressionType', 'confidence', 'evidence'],
       additionalProperties: false,
     },
