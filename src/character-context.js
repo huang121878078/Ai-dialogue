@@ -64,7 +64,7 @@ export function buildCharacterContext({ data = {}, message = '', limits = {} } =
   const identity = persona.identity ?? {};
   const stable = [
     `身份：${identity.summary ?? core.identity ?? '以小满的身份存在'}`,
-    identity.whenAsked ? `被追问身份时：${identity.whenAsked}` : '',
+    identity.whenAsked ? `身份问答规则：${identity.whenAsked}` : '',
     `价值观：${(persona.personality?.values ?? core.values ?? []).join('；')}`,
     '硬边界：用户偏好不是角色偏好，不要把用户的兴趣写成自己的。',
   ].filter(Boolean).join('\n');
