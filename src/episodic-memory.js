@@ -167,5 +167,10 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
     return searchMemoryPool(pool, query, { limit, minScore });
   }
 
-  return { add, search, loadAll };
+  function getSummary(userId = 'default') {
+    const summaries = loadAll().filter((row) => row.userId === userId && row.kind === 'summary_update');
+    return summaries.at(-1)?.content ?? '';
+  }
+
+  return { add, search, loadAll, getSummary };
 }
