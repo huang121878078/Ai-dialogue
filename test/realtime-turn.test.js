@@ -146,3 +146,25 @@ test('Director 失败不抛到实时链路，死信可查且状态保持不变',
   assert.equal(stateManager.getStates('default').length, 0);
   assert.equal(director.getDeadLetters().length, 1);
 });
+
+
+test('本地 MemoryStore 摘要会进入下一轮 Generator 上下文', async () => {
+  const client = makeClient({ chunks: ['接着上次的话题聊'] });
+  const memoryStore = {
+    async search() { return []; },
+    async getSummary() { return '用户正在推进陪伴产品的上下文记忆改造'; },
+  };
+  const result = await runRealtimeTurn({
+    client,
+    data,
+    message: '我们继续吧',
+    history: [],
+    memoryStore,
+    now: NOW,
+    logDir: LOG_DIR,
+  });
+  const prompt = client.calls[0].messages[1].content;
+  assert.ok(prompt.includes('## 跨轮对话摘要'));
+  assert.ok(prompt.includes('用户正在推进陪伴产品的上下文记忆改造'));
+  assert.equal(result.generatorMessages[1].content, prompt);
+});
