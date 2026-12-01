@@ -174,7 +174,7 @@ test('Director 记忆候选真实落 Redis，事件重复不写入，检索按�
   const rt = await makeRuntime([{ id: 'static1', content: '静态基线记忆', status: 'confirmed' }]);
   const result = await rt.addMemory({
     userId: 'u', eventId: 's:t1', turnId: 't1',
-    candidates: [{ content: '用户明确说喜欢手冲咖啡', reason: '稳定偏好' }],
+    candidates: [{ content: '用户明确说喜欢手冲咖啡', reason: '稳定偏好', confidence: 0.96, evidence: '我喜欢手冲咖啡' }],
     summaryUpdate: '用户在聊咖啡',
   });
   assert.equal(result.added, 2);
