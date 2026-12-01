@@ -36,6 +36,7 @@ test('Director 候选中的 entity/entityType 被持久化', () => {
       userId: 'u', eventId: 's:t1', turnId: 't1',
       candidates: [{
         content: '用户养了一只叫芝麻的猫', reason: '用户自述',
+        confidence: 0.96, evidence: '我家猫叫芝麻',
         entity: '芝麻', entityType: 'pet',
       }],
     });
