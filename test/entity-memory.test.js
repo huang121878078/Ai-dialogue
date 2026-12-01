@@ -57,3 +57,37 @@ test('buildMemoryRows 会规范化可选实体字段', () => {
   assert.equal(rows[0].entity, '星河');
   assert.equal(rows[0].entityType, 'project');
 });
+
+test('低置信度记忆保留证据但不会进入正常召回', () => {
+  const rows = buildMemoryRows({
+    userId: 'u', eventId: 'e-low', turnId: 't-low',
+    candidates: [{
+      content: '用户可能准备养一只猫',
+      reason: 'Director 推测',
+      confidence: 0.42,
+      evidence: '用户只是问了养猫需要什么',
+    }],
+  });
+  assert.equal(rows[0].status, 'inferred');
+  assert.equal(rows[0].confidence, 0.42);
+  assert.equal(rows[0].evidence, '用户只是问了养猫需要什么');
+  assert.deepEqual(searchMemoryPool(rows, '养猫', { limit: 3 }), []);
+});
+
+test('高置信度实体记忆保留证据并可精确召回', () => {
+  const rows = buildMemoryRows({
+    userId: 'u', eventId: 'e-high', turnId: 't-high',
+    candidates: [{
+      content: '用户养了一只叫芝麻的猫',
+      reason: '用户明确自述',
+      confidence: 0.96,
+      evidence: '我家猫叫芝麻',
+      entity: '芝麻',
+      entityType: 'pet',
+    }],
+  });
+  assert.equal(rows[0].status, 'confirmed');
+  assert.equal(rows[0].confidence, 0.96);
+  assert.equal(rows[0].evidence, '我家猫叫芝麻');
+  assert.equal(searchMemoryPool(rows, '今晚带芝麻去医院', { limit: 3 })[0].entity, '芝麻');
+});
