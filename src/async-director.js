@@ -210,7 +210,10 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
       const hasRecentEmotion = typeof emo.recentEmotion === 'string' && emo.recentEmotion.trim().length > 0;
       const hasTrendCandidate = typeof emo.trend === 'string' && emo.trend.trim().length > 0;
       // 情绪趋势至少需要多条用户原话作依据；单轮情绪不能直接升级成「近期趋势」。
-      const enoughHistoryForTrend = Array.isArray(event.recentUserMessages) && event.recentUserMessages.length >= 2;
+      const historicalExpressions = (Array.isArray(event.recentUserMessages) ? event.recentUserMessages : [])
+        .map(normalizeEvidenceText)
+        .filter((text) => text.length >= 2);
+      const enoughHistoryForTrend = new Set(historicalExpressions).size >= 2;
       const canUpdateTrend = hasTrendCandidate && enoughHistoryForTrend && confidence >= 0.8;
 
       if (confidence >= minEmotionConfidence && (hasRecentEmotion || canUpdateTrend) &&
