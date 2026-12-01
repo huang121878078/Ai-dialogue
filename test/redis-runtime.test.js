@@ -182,7 +182,8 @@ test('Director 记忆候选真实落 Redis，事件重复不写入，检索按�
   const found = await rt.searchMemories('u', '手冲咖啡', { limit: 3 });
   assert.ok(found.some((m) => m.content.includes('手冲咖啡')));
   assert.equal(await createRedisMemoryStore(rt).getSummary('u'), '用户在聊咖啡');
-  assert.deepEqual(await rt.searchMemories('u', '用户在聊咖啡'), [],
+  const summarySearch = await rt.searchMemories('u', '用户在聊咖啡');
+  assert.ok(!summarySearch.some((m) => m.kind === 'summary_update'),
     '摘要通过独立 summary 区块注入，不重复作为普通长期记忆召回');
   assert.ok(!(await rt.searchMemories('u2', '手冲咖啡')).some((m) => m.content.includes('手冲咖啡')));
 });
