@@ -17,7 +17,7 @@ test('add 写入候选与摘要；search 能检索到；同一 eventId 幂等', 
     const store = createEpisodicMemory({ filePath: file, staticMemories });
     const first = store.add({
       userId: 'u1', eventId: 's:t1', turnId: 't1',
-      candidates: [{ content: '用户对科幻电影有持续兴趣', reason: '多次提到' }],
+      candidates: [{ content: '用户对科幻电影有持续兴趣', reason: '多次提到', confidence: 0.95, evidence: '我对科幻电影有持续兴趣' }],
       summaryUpdate: '用户最近在聊工作与科幻',
     });
     assert.equal(first.added, 2);
@@ -41,7 +41,7 @@ test('无关话题不硬塞记忆；用户隔离', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'episodic-'));
   try {
     const store = createEpisodicMemory({ filePath: path.join(dir, 'mem.jsonl'), staticMemories });
-    store.add({ userId: 'u1', eventId: 'e1', turnId: 't1', candidates: [{ content: '用户养了一只猫叫芝麻' }] });
+    store.add({ userId: 'u1', eventId: 'e1', turnId: 't1', candidates: [{ content: '用户养了一只猫叫芝麻', confidence: 0.96, evidence: '我养了一只猫叫芝麻' }] });
     assert.deepEqual(store.search('量子力学', { userId: 'u1' }), []);
     assert.ok(!store.search('猫', { userId: 'u2' }).some((m) => m.content.includes('芝麻')));
   } finally {
