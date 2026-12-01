@@ -34,6 +34,9 @@ const base = {
   stateChanges: [],
   summaryUpdate: null,
   memoryCandidates: [],
+  profileUpdates: [],
+  emotionUpdate: null,
+  relationshipUpdate: null,
 };
 
 test('单轮用户情绪可更新，但不能仅凭一条旧消息生成趋势', async () => {
