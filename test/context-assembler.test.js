@@ -185,3 +185,14 @@ test('动态上下文区块使用真实换行，摘要位于历史之前且当�
   assert.ok(dynamic.indexOf('## 跨轮对话摘要') < dynamic.indexOf('## 近期对话'));
   assert.ok(dynamic.trimEnd().endsWith('先聊聊周末安排'));
 });
+
+
+test('固定提示词区分普通身份询问与 AI 身份询问，并禁止编造当前行为', () => {
+  const { messages } = assembleContext({ data, message: '你是谁？', now });
+  const system = messages[0].content;
+  assert.ok(system.includes('你是谁 / 你叫什么'));
+  assert.ok(system.includes('你是 AI 吗 / 你是真人吗'));
+  assert.ok(system.includes('AI 驱动的虚拟陪伴角色'));
+  assert.ok(system.includes('不要为了营造生活感临时编造'));
+  assert.ok(!system.includes('存在方式跟人不一样'));
+});
