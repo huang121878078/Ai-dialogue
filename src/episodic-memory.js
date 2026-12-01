@@ -55,6 +55,9 @@ function relevance(queryWords, text, idf) {
     }
   }
   if (hits === 0) return 0;
+  // 长查询只命中一个词属于弱证据（「生活没意思」命中「外卖分量变少」这类误召回），
+  // 要求至少两个不同词命中；短查询仍允许一个。
+  if (queryWords.size >= 4 && hits < 2) return 0;
   if (strongest === 0) return 0.25; // 仅单字命中，弱证据
   return Math.min(1, strongest + Math.min(0.2, Math.max(0, hits - 1) * 0.08));
 }

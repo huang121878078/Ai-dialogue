@@ -19,10 +19,16 @@
  *   - 开发者从未预设的话题组合也按同一套信号判断。
  */
 
-const STOP = new Set(['的', '了', '和', '是', '在', '我', '你', '他', '这', '那', '有', '不', '就', '都', '也', '一个', '什么', '怎么', '最近', '现在']);
+const STOP = new Set([
+  '的', '了', '和', '是', '在', '我', '你', '他', '这', '那', '有', '不', '就', '都', '也',
+  // 通用疑问/功能词：任何话题都会出现，不能拿来判断两个话题是否相关
+  '一个', '什么', '怎么', '怎样', '怎么办', '还是', '可以', '知道', '觉得', '这个', '那个',
+  '这样', '那样', '真的', '一下', '一点', '有点', '还有', '就是', '但是', '因为', '所以',
+  '如果', '最近', '现在',
+]);
 
 /** 通用中文 / 英文片段切分（2-gram + 2~4 字整块），不含任何领域词表 */
-function tokensOf(text) {
+export function tokensOf(text) {
   const s = String(text ?? '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, ' ');
   const words = new Set();
   for (const chunk of s.split(/\s+/)) {
@@ -38,7 +44,7 @@ function tokensOf(text) {
 }
 
 /** overlap coefficient：短查询与长状态之间比 Jaccard 更稳 */
-function overlap(a, b) {
+export function overlap(a, b) {
   if (!a.size || !b.size) return 0;
   let hit = 0;
   for (const w of a) if (b.has(w)) hit += 1;
@@ -69,7 +75,7 @@ function tokenNegated(text, token) {
   return /[没不无非未]/.test(String(text)[idx - 1] ?? '');
 }
 
-function polarityMismatch(message, stateValue, queryTokens, stateTokens) {
+export function polarityMismatch(message, stateValue, queryTokens, stateTokens) {
   const shared = [...queryTokens].filter((t) => t.length >= 2 && stateTokens.has(t));
   if (shared.length === 0) return false;
   const mismatch = shared.filter((t) => tokenNegated(message, t) !== tokenNegated(stateValue, t)).length;
@@ -135,7 +141,7 @@ export function selectRelevantStates({
     const polarityFactor = polarityMismatch(msg, s.value, qTokens, stateTokens) ? 0.3 : 1;
     const score = base === 0
       ? 0
-      : base * (self ? 1.4 : 1) * polarityFactor * recencyFactor(s, now) * (0.8 + 0.2 * (Number(s.confidence) || 0.6));
+      : base * (self ? 1.8 : 1) * polarityFactor * recencyFactor(s, now) * (0.8 + 0.2 * (Number(s.confidence) || 0.6));
     return {
       state: s,
       score: Math.min(1, Math.round(score * 1000) / 1000),

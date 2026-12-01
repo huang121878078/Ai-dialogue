@@ -106,7 +106,7 @@ test('异步 Director 在 done 之后才提交状态；不影响已发出的回�
 test('场景 D：Director 尚未完成时，Generator 仍能从最近对话看到刚说的事实', async () => {
   const client = makeClient({ chunks: ['行，股票我先不提'] });
   const result = await runRealtimeTurn({
-    client, data, message: '最近股票怎么样？',
+    client, data, message: '我感冒了，最近股票怎么样？',
     history: [{ role: 'user', content: '我感冒了' }, { role: 'assistant', content: '怎么突然感冒了？' }],
     now: NOW, logDir: LOG_DIR, stateManager: createStateManager(),
   });

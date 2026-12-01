@@ -132,13 +132,31 @@ npm run review:dialogue # 真实 9 轮对话评审，输出 results/dialogue-rev
 其他：菜单式追问改为正反例表格并允许不提问；前端新增 `clientFirstRenderMs`（点击发送 → 首字真正渲染），区别于服务端 TTFT。
 
 ```bash
-npm test                # 176 项
-npm run test:realtime   # 39 项（含任意话题组合、自述重激活、源码无业务词断言、记忆闭环）
-npm run live:smoke      # 11 项真实 API 断言（同时验证「该注入时注入」和「不该注入时不注入」）
+npm test                # 185 项
+npm run test:realtime   # 48 项（含任意话题组合、自述重激活、源码无业务词断言、记忆闭环、历史污染）
+npm run live:smoke      # 12 项真实 API 断言（同时验证状态区与历史区无污染、该注入时仍注入）
 npm run review:dialogue # 9 轮真实对话，JSONL 每轮含 statesInjected / stateSelection / 完整 Prompt
 ```
 
-> 残留：状态筛选已保证感冒不进股票话题的 Prompt，但模型仍可能从**上一轮对话历史**（用户上一轮亲口说的感冒）自行建立联系。这属于历史上下文与模型推理问题，不是状态注入污染；若要彻底消除需要引入历史摘要/话题切分，代价是损失即时连续性，暂不做。
+### S4 对话历史相关性（第三个入口）
+
+状态筛选只堵住了一个入口：旧话题还会通过「近期对话」整段进入 Prompt。新增 `src/conversation-relevance.js`，与状态/记忆筛选并列：
+
+- 完整历史始终保留在前端与日志，只有相关轮次进入 Generator。
+- 判断信号同样是通用的：词法重叠、话题切换话语标记、观点修正标记、追问/省略表达、时间衰减、通用停词、top-N 预算；源码无业务词表。
+- 「对了 / 换个话题」让旧轮次整体降权；「改主意了 / 其实」压低旧表达；「为什么 / 然后呢」保留最近一轮做指代消解。
+- 主体隔离：用户问「你为什么喜欢…」这类角色自身问题时，不注入用户记忆。
+- 记忆召回收紧：长查询只有单个词命中不召回（避免同词误召回）。
+
+跨层集成测试 `test/context-pollution.test.js` 直接检查真实 `runRealtimeTurn` 产出的完整 Prompt：状态区、记忆区、历史区都不得残留旧话题；用户重新自述时信息要能恢复。
+
+```bash
+npm test                # 185 项
+npm run test:realtime   # 48 项
+npm run live:smoke      # 12 项真实 API 断言
+```
+
+> 已知限制：语义同义表达（「有点蔫」对应「身体不舒服」）仍可能漏匹配；这里没有引入 embedding 或额外同步 LLM 调用，避免牺牲首字延迟。
 
 > 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）。
 

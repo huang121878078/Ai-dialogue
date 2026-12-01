@@ -62,7 +62,7 @@ test('Director 记忆候选经落盘后，在下一轮 Generator Prompt 中可�
     assert.equal(memoryStore.loadAll()[0].kind, 'director_candidate');
 
     const second = await runRealtimeTurn({
-      client: genClient, data, message: '咖啡怎么冲比较好', history: [],
+      client: genClient, data, message: '手冲咖啡怎么冲比较好', history: [],
       sessionId: 'loop', userId: 'u1', stateManager, memoryStore, director, logDir: dir,
     });
     await director.idle();

@@ -111,6 +111,9 @@ try {
       activeStates: stateManager.getStates('review_user'),
       statesInjected: result.stateSelection.selected,
       stateSelection: result.stateSelection,
+      historySelection: result.historySelection,
+      historyInjected: result.historyInjected,
+      asksAboutCharacter: result.asksAboutCharacter,
       memoriesInjected: result.memories,
       characterContext: {
         text: result.characterContext.text,

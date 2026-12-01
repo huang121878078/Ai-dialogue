@@ -10,6 +10,7 @@
 import { assembleContext } from './context-assembler.js';
 import { buildCharacterContext } from './character-context.js';
 import { selectRelevantStates } from './state-relevance.js';
+import { selectRelevantHistory } from './conversation-relevance.js';
 import { createControlStripper, parseReplyControl, splitSegments, EMOTES } from './reply-format.js';
 import { TEMPERATURES, estimateCostCNY } from './model-client.js';
 import { SessionLogger } from './logger.js';
@@ -90,14 +91,22 @@ export async function runRealtimeTurn({
     const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
     const states = stateSelection.selected;
     const stateVersion = stateManager?.getVersion(userId) ?? 0;
+    // 完整历史始终保留在存储层；本轮只带与当前话题相关的片段
+    const historySelection = selectRelevantHistory({ history, message });
+    const effectiveHistory = historySelection.selected;
+
+    // 主体隔离：用户问「你/你自己」的角色自身问题时，不拿用户记忆充当角色回答依据
+    const asksAboutCharacter = /(你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
-    const memories = memoryStore?.search(message, { userId, limit: 3 }) ?? [];
+    const memories = asksAboutCharacter
+      ? []
+      : memoryStore?.search(message, { userId, limit: 3 }) ?? [];
     // 角色认知：与用户认知分开检索，稳定层固定、兴趣/观点/知识按话题选择
     const characterContext = buildCharacterContext({ data, message });
     const { messages, snapshot } = assembleContext({
       data: { ...data, stateVersion },
       message,
-      history,
+      history: effectiveHistory,
       states,
       memories,
       characterContext,
@@ -117,6 +126,9 @@ export async function runRealtimeTurn({
         activeStates: states.length,
         totalActiveStates: allActiveStates.length,
         stateSelectionReason: stateSelection.reason,
+        historyRoundsKept: historySelection.keptRounds.length,
+        historyRoundsTotal: Math.ceil(history.length / 2),
+        historySelectionReason: historySelection.reason,
         characterContext: characterContext.counts,
       },
     });
@@ -203,6 +215,10 @@ export async function runRealtimeTurn({
       activeStates: states,
       allActiveStates,
       stateSelection,
+      history,
+      historySelection,
+      historyInjected: effectiveHistory,
+      asksAboutCharacter,
       memories,
       characterContext: { text: characterContext.text, counts: characterContext.counts, version: characterContext.version, details: characterContext.details },
       // 完整 Generator Prompt（评审要求：能看到模型实际收到了什么）
@@ -215,7 +231,8 @@ export async function runRealtimeTurn({
     return {
       reply: parsed.text, segments, emote, brief: null, validation: null,
       metrics, snapshot, memories, characterContext, generatorMessages: messages,
-      stateSelection, allActiveStates, loggerFile: logger.filePath,
+      stateSelection, allActiveStates, historySelection, historyInjected: effectiveHistory,
+      asksAboutCharacter, loggerFile: logger.filePath,
     };
   } catch (err) {
     metrics.totalLatencyMs = Date.now() - gatewayReceivedAt;

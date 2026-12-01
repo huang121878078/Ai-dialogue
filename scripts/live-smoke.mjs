@@ -110,7 +110,8 @@ try {
   const reactivate = await turn('我最近感冒又犯了，头有点疼。', t1.history, 'A1b-自述重激活', { enqueue: () => {} });
   check('用户自述当前状况时，状态被相关性引擎注入 Generator', () => {
     const ids = reactivate.result.stateSelection.selected.map((s) => s.key);
-    assert.ok(ids.includes('recent_illness'), `实际注入：${JSON.stringify(ids)}`);
+    const detail = `实际注入：${JSON.stringify(ids)}；评分：${JSON.stringify(reactivate.result.stateSelection.scores)}；活跃：${JSON.stringify(stateManager.getStates('live_user').map((s) => s.value))}`;
+    assert.ok(ids.includes('recent_illness'), detail);
     return ids.join(', ');
   });
 
@@ -138,6 +139,14 @@ try {
     assert.ok(!/感冒|头疼|身体/.test(block), `状态分区仍有健康信息：${block}`);
     assert.equal(t2.result.stateSelection.selected.length, 0);
     return '状态分区为空，未注入';
+  });
+  check('A2 完整 Prompt 的历史区也没有旧话题残留', () => {
+    const userMsg = t2.result.generatorMessages[1].content;
+    const start = userMsg.indexOf('## 近期对话');
+    const end = userMsg.indexOf('## 用户最新消息');
+    const block = userMsg.slice(start, end < 0 ? userMsg.length : end);
+    assert.ok(!/感冒|头疼|身体/.test(block), `历史区仍有旧信息：${block}；筛选结果：${JSON.stringify(t2.result.historySelection)}`);
+    return '历史区干净';
   });
 
   // --- 场景 B：明确康复 ---
