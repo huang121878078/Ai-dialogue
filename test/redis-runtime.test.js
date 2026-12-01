@@ -227,7 +227,7 @@ test('异步 Director：状态读取、提交与记忆写入都真正 await', as
     async chatCompletion() {
       return {
         content: JSON.stringify({
-          stateChanges: [{ operation: 'confirm', category: 'profile', key: 'city', value: '用户在杭州', confidence: 0.9, importance: 0.7, durationType: 'long_term' }],
+          stateChanges: [{ operation: 'confirm', category: 'profile', key: 'city', value: '用户在杭州', confidence: 0.9, importance: 0.7, durationType: 'long_term', evidence: '我住在杭州' }],
           summaryUpdate: null,
           memoryCandidates: [{ content: '用户住在杭州', reason: '用户自述', confidence: 0.96, evidence: '我住在杭州' }, { content: '用户喜欢西湖', reason: '用户自述', confidence: 0.96, evidence: '我喜欢西湖' }],
         }),
@@ -240,7 +240,7 @@ test('异步 Director：状态读取、提交与记忆写入都真正 await', as
   });
   const payload = await director.analyze({
     userId: 'u', sessionId: 's', turnId: 't1', sequence: 1,
-    message: '我住在杭州', reply: '杭州挺好',
+    message: '我住在杭州', reply: '杭州挺好', recentUserMessages: ['我喜欢西湖'],
   });
   assert.deepEqual(payload.commit.applied, [{ stateId: 'x:1' }]);
   assert.deepEqual(payload.memoryWrite, { added: 2, skipped: null });
@@ -261,7 +261,7 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
             { field: 'nickname', value: '黑客', confidence: 0.3, evidence: '模型猜的' },
           ],
           emotionUpdate: {
-            recentEmotion: '开心', trend: '刚升职', confidence: 0.92, evidence: '用户明确说升职了',
+            recentEmotion: '开心', trend: '刚升职', valence: 'positive', intensity: 3, cause: '升职', expressionType: 'explicit', confidence: 0.92, evidence: '我升职了',
           },
           relationshipUpdate: {
             stage: 'familiar', familiarity: 0.6, note: '开始主动分享生活', evidence: '用户连续三轮主动分享',
