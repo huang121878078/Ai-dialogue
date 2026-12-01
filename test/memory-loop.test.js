@@ -30,7 +30,7 @@ test('Director 记忆候选经落盘后，在下一轮 Generator Prompt 中可�
           content: JSON.stringify({
             stateChanges: [],
             summaryUpdate: null,
-            memoryCandidates: [{ content: '用户明确说自己喜欢手冲咖啡', reason: '稳定偏好' }],
+            memoryCandidates: [{ content: '用户明确说自己喜欢手冲咖啡', reason: '稳定偏好', confidence: 0.96, evidence: '我喜欢手冲咖啡' }],
           }),
           promptTokens: 50, completionTokens: 20, cachedTokens: 0,
         };
