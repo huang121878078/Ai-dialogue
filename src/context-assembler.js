@@ -8,6 +8,7 @@
  */
 
 import { readFileSync } from 'node:fs';
+import { tokensOf, overlap } from './state-relevance.js';
 
 const PROMPT_PATH = new URL('../prompts/realtime.system.md', import.meta.url);
 let fixedPromptCache = null;
@@ -44,6 +45,137 @@ function renderMemories(memories) {
       return `- 【用户的记忆】${m.content ?? m.value}（状态：${m.status ?? 'confirmed'}）${entity}`;
     })
     .join('\n');
+}
+
+function profileEntryText(value) {
+  if (typeof value === 'string' || typeof value === 'number') return String(value).trim();
+  if (!value || typeof value !== 'object') return '';
+  return [value.topic, value.name, value.detail, value.value, value.description]
+    .filter((x) => typeof x === 'string' && x.trim())
+    .join('：')
+    .trim();
+}
+
+function isProfileEntryRelevant(value, queryText, queryTokens) {
+  const text = profileEntryText(value);
+  if (!text) return false;
+  if (queryText.toLowerCase().includes(text.toLowerCase())) return true;
+  const candidateTokens = tokensOf(text);
+  return overlap(queryTokens, candidateTokens) >= 0.18;
+}
+
+/**
+ * 稳定画像不等于每轮全量注入：
+ * - 称呼与交流偏好是跨话题有效的交互基础；
+ * - 兴趣、工作、习惯和已知事实只有与当前话题/近期用户表达相关时才注入；
+ * - 同时兼容项目中的 basicFacts / communicationPreferences 旧字段。
+ */
+function selectProfileContext(profile, message, history) {
+  if (!profile || typeof profile !== 'object') return null;
+  const recentUserText = (Array.isArray(history) ? history : [])
+    .filter((item) => item?.role === 'user' && typeof item.content === 'string')
+    .slice(-4)
+    .map((item) => item.content);
+  const queryText = [message, ...recentUserText].join(' ');
+  const queryTokens = tokensOf(queryText);
+  const selected = {};
+
+  if (typeof profile.nickname === 'string' && profile.nickname.trim()) {
+    selected.nickname = profile.nickname.trim();
+  }
+  if (profile.age !== undefined && profile.age !== null && profile.age !== '') {
+    selected.age = profile.age;
+  }
+
+  const preferences = profile.communicationPreference ?? profile.communicationPreferences;
+  if (preferences && typeof preferences === 'object' && !Array.isArray(preferences)) {
+    const likes = Array.isArray(preferences.likes) ? preferences.likes : [];
+    const dislikes = Array.isArray(preferences.dislikes) ? preferences.dislikes : [];
+    const compact = {
+      likes: likes.filter((x) => typeof x === 'string' && x.trim()).slice(0, 4),
+      dislikes: dislikes.filter((x) => typeof x === 'string' && x.trim()).slice(0, 4),
+    };
+    if (compact.likes.length || compact.dislikes.length) selected.communicationPreferences = compact;
+  } else if (typeof preferences === 'string' && preferences.trim()) {
+    selected.communicationPreferences = preferences.trim();
+  }
+
+  const interests = Array.isArray(profile.interests) ? profile.interests : [];
+  const relevantInterests = interests
+    .filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
+    .slice(0, 3)
+    .map((item) => profileEntryText(item))
+    .filter(Boolean);
+  if (relevantInterests.length) selected.relevantInterests = relevantInterests;
+
+  const facts = [
+    ...(Array.isArray(profile.knownFacts) ? profile.knownFacts : []),
+    ...(Array.isArray(profile.basicFacts) ? profile.basicFacts : []),
+  ];
+  const topicalFacts = [
+    profile.work,
+    ...(Array.isArray(profile.habits) ? profile.habits : [profile.habits]),
+  ].filter((x) => x !== undefined && x !== null && x !== '');
+  const relevantFacts = [...facts, ...topicalFacts]
+    .filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
+    .map((item) => profileEntryText(item))
+    .filter(Boolean);
+  if (relevantFacts.length) selected.relevantFacts = [...new Set(relevantFacts)].slice(0, 4);
+
+  return Object.keys(selected).length ? selected : null;
+}
+
+/** 情绪是有时间范围的理解信号，不能把几周前的即时心情永久带入每一轮。 */
+function selectEmotionContext(emotion, now) {
+  if (!emotion || typeof emotion !== 'object') return null;
+  const ageHours = (stamp) => {
+    const at = Date.parse(stamp ?? '');
+    return Number.isFinite(at) ? Math.max(0, (now.getTime() - at) / 3_600_000) : null;
+  };
+  const recentAge = ageHours(emotion.recentEmotionAt ?? emotion.updatedAt);
+  const trendAge = ageHours(emotion.trendUpdatedAt ?? emotion.updatedAt);
+  // 没有时间戳的旧静态样例兼容保留；新运行时数据按时间衰减。
+  const recentIsFresh = recentAge === null || recentAge <= 72;
+  const trendIsFresh = trendAge === null || trendAge <= 24 * 30;
+  const recentEmotion = recentIsFresh ? emotion.recentEmotion : null;
+  const trend = trendIsFresh ? emotion.trend : null;
+  if (!recentEmotion && !trend) return null;
+
+  return {
+    recentEmotion: recentEmotion || null,
+    trend: trend || null,
+    valence: recentEmotion ? emotion.valence ?? null : null,
+    intensity: recentEmotion && Number.isFinite(Number(emotion.intensity))
+      ? Number(emotion.intensity) : null,
+    cause: recentEmotion ? emotion.cause ?? null : null,
+    confidence: Number.isFinite(Number(emotion.confidence)) ? Number(emotion.confidence) : null,
+  };
+}
+
+function selectRelationshipContext(relationship, message, history) {
+  if (!relationship || typeof relationship !== 'object') return null;
+  const result = {};
+  if (relationship.stage) result.stage = relationship.stage;
+  if (Number.isFinite(Number(relationship.familiarity))) {
+    result.familiarity = Math.max(0, Math.min(1, Number(relationship.familiarity)));
+  }
+  const recentUserText = (Array.isArray(history) ? history : [])
+    .filter((item) => item?.role === 'user' && typeof item.content === 'string')
+    .slice(-4)
+    .map((item) => item.content);
+  const queryText = [message, ...recentUserText].join(' ');
+  const queryTokens = tokensOf(queryText);
+  const shared = Array.isArray(relationship.sharedExperiences)
+    ? relationship.sharedExperiences.filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
+      .slice(0, 2).map(profileEntryText).filter(Boolean)
+    : [];
+  if (shared.length) result.relatedSharedExperiences = shared;
+  const habits = Array.isArray(relationship.interactionHabits)
+    ? relationship.interactionHabits.filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
+      .slice(0, 2).map(profileEntryText).filter(Boolean)
+    : [];
+  if (habits.length) result.relatedInteractionHabits = habits;
+  return Object.keys(result).length ? result : null;
 }
 
 function timeContext(now) {
@@ -91,44 +223,41 @@ export function assembleContext({
   // 用户画像、情绪、关系和摘要都是会变化的运行时认知，不能放进固定 system 前缀。
   // 否则 Director 每次更新都会使 Prompt Cache 前缀变化，摘要还会被误当成稳定画像。
   const profile = data.userProfile ?? {};
-  const stableProfile = Object.fromEntries(
-    ['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference', 'knownFacts']
-      .filter((key) => profile[key] !== undefined && profile[key] !== null &&
-        profile[key] !== '' && !(Array.isArray(profile[key]) && profile[key].length === 0))
-      .map((key) => [key, profile[key]])
-  );
-  const emotion = data.emotion ?? profile.emotion ?? null;
-  const relationship = data.relationship ?? profile.relationship ?? null;
-  const summary = String(data.summary ?? profile.summary ?? '').trim();
+  const profileContext = selectProfileContext(profile, message, history);
+  const emotion = selectEmotionContext(data.emotion ?? profile.emotion, now);
+  const relationship = selectRelationshipContext(data.relationship ?? profile.relationship, message, history);
+  const summary = String(data.summary ?? profile.summary ?? '').trim().slice(0, 1600);
 
   const system = [
     fixedRules(),
     '',
     '## 角色稳定层（身份边界 / 性格 / 表达倾向，每轮不变）',
     JSON.stringify(stablePersona, null, 2),
-  ].join('\\n');
+  ].join('\n');
 
   const dynamicBlocks = [
     timeContext(now),
-    Object.keys(stableProfile).length
-      ? `## 用户画像（长期信息；只在相关时自然使用）\\n${JSON.stringify(stableProfile, null, 2)}`
+    profileContext
+      ? '## 与用户有关的长期信息（只在相关时自然使用）\n' + JSON.stringify(profileContext, null, 2)
       : null,
-    emotion && (emotion.recentEmotion || emotion.trend)
-      ? `## 用户近期情绪（用于理解，不要机械复述）\\n${JSON.stringify(emotion, null, 2)}`
+    emotion
+      ? '## 用户近期情绪（理解语境用，不要机械复述或把每轮都变成情绪话题）\n' +
+        JSON.stringify(emotion, null, 2) +
+        '\n本轮明确表达优先；这些信息不是诊断，也不是用户永久性格标签。'
       : null,
-    relationship && (relationship.stage || Number(relationship.familiarity) > 0 ||
-      (Array.isArray(relationship.sharedExperiences) && relationship.sharedExperiences.length))
-      ? `## 你与用户的关系认知（用于保持互动连续性，不要刻意强调）\\n${JSON.stringify(relationship, null, 2)}`
+    relationship
+      ? '## 你与用户的关系认知（用于互动连续性，不要刻意强调）\n' + JSON.stringify(relationship, null, 2)
       : null,
-    summary ? `## 跨轮对话摘要（用于延续未完话题；以用户最新表达为准）\\n${summary}` : null,
-    `## 用户持续状态（仍有效，但不相关就不要提）\\n${renderStates(states)}`,
-    `## 相关长期记忆（少量，属于用户）\\n${renderMemories(memories)}`,
+    '## 用户持续状态（仍有效，但不相关就不要提）\n' + renderStates(states),
+    '## 相关长期记忆（少量，属于用户）\n' + renderMemories(memories),
+    summary ? '## 跨轮对话摘要（未完话题索引；当前表达不相关时忽略）\n' + summary : null,
     // 角色认知由 CharacterContextAssembler 按话题筛选后注入，与用户认知分区隔离
     characterContext?.text
-      ? `## 角色认知（你自己的；素材不是任务清单）\\n${characterContext.text}`
+      ? '## 角色认知（你自己的；素材不是任务清单）\n' + characterContext.text.slice(0, 1400)
       : null,
-    `## 近期对话（本轮之前）\\n${historyNote ? `${historyNote}\\n` : ''}${renderHistory(history, maxHistoryRounds)}`,
-    `## 用户最新消息\\n${message}`,
+    '## 近期对话（本轮之前）\n' +
+      (historyNote ? historyNote + '\n' : '') + renderHistory(history, maxHistoryRounds),
+    '## 用户最新消息\n' + message,
   ].filter(Boolean);
 
   // 预算控制：时间/状态/角色认知/当前消息优先，历史超长时从最早的轮次开始裁。
