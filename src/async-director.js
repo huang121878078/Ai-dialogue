@@ -75,7 +75,7 @@ const STATE_CHANGE_SCHEMA = {
         recentEmotion: { type: ['string', 'null'] },
         trend: { type: ['string', 'null'] },
         valence: { type: ['string', 'null'], enum: ['positive', 'neutral', 'negative', 'mixed', null] },
-        intensity: { type: ['number', 'null'] },
+        intensity: { type: ['number', 'null'], minimum: 0, maximum: 5 },
         cause: { type: ['string', 'null'] },
         expressionType: { type: 'string', enum: ['explicit', 'implicit', 'mixed', 'uncertain'] },
         confidence: { type: 'number', minimum: 0, maximum: 1 },
