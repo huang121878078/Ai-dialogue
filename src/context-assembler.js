@@ -1,8 +1,8 @@
 /**
  * context-assembler.js — 分层上下文组装（架构文档第 5 章）
  *
- * 固定层（system）：全局交互规则 + 角色画像 —— 每轮不变，利于 Prompt Cache 前缀复用。
- * 动态层（user）  ：时间 → 用户持续状态 → 少量相关长期记忆 → 近期对话 → 当前消息。
+ * 固定层（system）：全局交互规则 + 角色稳定画像 —— 每轮不变，利于 Prompt Cache 前缀复用。
+ * 动态层（user）  ：时间 → 相关用户画像/情绪/关系 → 持续状态 → 相关记忆/摘要 → 近期对话 → 当前消息。
  *
  * 本模块不做任何 LLM 调用，纯同步读取 + 字符串拼接，保证实时链路 20–60ms 预算。
  */
@@ -211,7 +211,7 @@ export function assembleContext({
   maxHistoryRounds = DEFAULT_HISTORY_ROUNDS,
   maxDynamicChars = DEFAULT_MAX_DYNAMIC_CHARS,
 }) {
-  // 固定前缀：交互规则 + 角色稳定层（身份/性格/表达倾向）+ 用户稳定画像。
+  // 固定前缀：交互规则 + 角色稳定层（身份/性格/表达倾向）。用户画像也会演化，因此只在动态层按需注入。
   // 不放时间/状态/历史/话题相关的角色认知，确保 Prompt Cache 前缀稳定。
   const persona = data.persona ?? {};
   const stablePersona = {
