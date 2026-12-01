@@ -61,8 +61,8 @@ const STATE_CHANGE_SCHEMA = {
         type: 'object',
         properties: {
           field: { type: 'string', enum: ['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference'] },
-          value: { type: ['string', 'array', 'null'] },
-          confidence: { type: 'number' },
+          value: { type: ['string', 'array', 'null'], items: { type: 'string' }, maxItems: 20 },
+          confidence: { type: 'number', minimum: 0, maximum: 1 },
           evidence: { type: 'string' },
         },
         required: ['field', 'value', 'confidence', 'evidence'],
@@ -78,17 +78,18 @@ const STATE_CHANGE_SCHEMA = {
         intensity: { type: ['number', 'null'] },
         cause: { type: ['string', 'null'] },
         expressionType: { type: 'string', enum: ['explicit', 'implicit', 'mixed', 'uncertain'] },
-        confidence: { type: 'number' },
+        confidence: { type: 'number', minimum: 0, maximum: 1 },
         evidence: { type: 'string' },
       },
+      type: ['object', 'null'],
       required: ['recentEmotion', 'trend', 'valence', 'intensity', 'cause', 'expressionType', 'confidence', 'evidence'],
       additionalProperties: false,
     },
     relationshipUpdate: {
-      type: 'object',
+      type: ['object', 'null'],
       properties: {
         stage: { type: ['string', 'null'] },
-        familiarity: { type: 'number' },
+        familiarity: { type: 'number', minimum: 0, maximum: 1 },
         note: { type: ['string', 'null'] },
         evidence: { type: 'string' },
       },
@@ -96,7 +97,7 @@ const STATE_CHANGE_SCHEMA = {
       additionalProperties: false,
     },
   },
-  required: ['stateChanges', 'summaryUpdate', 'memoryCandidates'],
+  required: ['stateChanges', 'summaryUpdate', 'memoryCandidates', 'profileUpdates', 'emotionUpdate', 'relationshipUpdate'],
   additionalProperties: false,
 };
 
