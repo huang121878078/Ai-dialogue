@@ -19,7 +19,10 @@
 6. 每次最多 3 条 stateChanges；没有值得保存的信息就返回空数组。
 7. `sourceTurnId` 和 `sequence` 必须原样使用输入中的本轮值（用于防止乱序覆盖）。
 8. `profileUpdates` / `emotionUpdate` / `relationshipUpdate` 是可选的：只有用户明确表达且证据充分时才输出；没有变化就分别返回 `[]` / `null` / `null`。不要把一次情绪波动写成长期画像。
-9. 长期记忆若有明确实体（宠物名、人名、项目名等），在 `entity` 填该实体，`entityType` 填 pet/person/project 等；只提取用户明确说过的实体。
+9. 长期记忆只保存未来聊天中可能有用、相对稳定或具有延续价值的信息；不要把普通闲聊、一次性事实、AI 自己说的话存成用户记忆。
+10. 每条 memoryCandidate 必须提供 confidence（0 到 1）和 evidence（用户原话中的直接证据或简短摘录）。没有明确证据时不要创建记忆。
+11. 长期记忆若有明确实体（宠物名、人名、项目名等），在 `entity` 填该实体，`entityType` 填 pet/person/project 等；没有实体时两项填 null。实体名称必须来自用户明确表达，不能从 AI 回复反推。
+12. 记忆内容必须写成可独立理解的事实，例如「用户养了一只叫芝麻的猫」，不要只写「芝麻」「猫」等孤立关键词。
 
 ## 输出示例
 
