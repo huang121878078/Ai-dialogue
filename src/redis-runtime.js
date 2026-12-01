@@ -30,7 +30,21 @@ export const BLANK_USER_TEMPLATE = Object.freeze({
   source: 'blank_template',
 });
 
-export const BLANK_EMOTION = Object.freeze({ recentEmotion: null, trend: null, confidence: 0 });
+export const BLANK_EMOTION = Object.freeze({
+  recentEmotion: null,
+  trend: null,
+  valence: null,
+  intensity: null,
+  cause: null,
+  expressionType: null,
+  confidence: 0,
+  evidence: null,
+  sourceTurnId: null,
+  sequence: 0,
+  recentEmotionAt: null,
+  trendUpdatedAt: null,
+  updatedAt: null,
+});
 
 export const BLANK_RELATIONSHIP = Object.freeze({
   stage: 'new_acquaintance',
@@ -173,7 +187,8 @@ export async function createRedisRuntime({
     const persisted = raw.map((line) => parse(line, null)).filter(Boolean);
     const pool = [
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
-      ...persisted.map((m) => ({
+      // summaryUpdate 已作为独立 summary 区块注入，不要再作为普通长期记忆重复召回。
+      ...persisted.filter((m) => m.kind !== 'summary_update').map((m) => ({
         ...m,
         content: m.content, status: m.status, source: m.kind, turnId: m.turnId,
       })),
