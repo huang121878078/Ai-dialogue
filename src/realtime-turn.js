@@ -97,7 +97,7 @@ export async function runRealtimeTurn({
     const effectiveHistory = historySelection.selected;
 
     // 主体隔离：用户问「你/你自己」的角色自身问题时，不拿用户记忆充当角色回答依据
-    const asksAboutCharacter = /(你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
+    const asksAboutCharacter = /(?:你是谁|你叫什么|你的名字|你是什么(?:身份|角色)?|你是(?:AI|人工智能|机器人|真人|人)(?:吗)?|你是不是(?:AI|人工智能|机器人|真人|人)|你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/i.test(String(message));
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
     const memories = asksAboutCharacter
       ? []
