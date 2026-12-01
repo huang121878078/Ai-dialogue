@@ -178,6 +178,10 @@ npm run review:context  # 16 轮上下文专项评测（真实 API）
 - **用户数据隔离**：Redis 模式不加载 `user_profile.json / memories.json / emotion.json / relationship.json`；画像、记忆、情绪、关系、摘要都从 Redis 读取，静态 JSON 只用于角色人格与角色知识。会话必须 `userId + sessionId` 共同定位，跨用户同名 sessionId 会被拒绝。
 - **空白用户**：`data/user_templates/blank_user.json` 只有空字段；`npm run init:user -- test_user_001` 初始化，不再使用预设「阿哲」画像。
 - **当前消息不重复**：先读历史，再落本轮用户消息；当前消息只出现在「用户最新消息」区。
+- **身份边界**：Redis 模式不从 body/query 读 userId，只接受网关鉴权后注入的 `AUTH_USER_HEADER`（默认 `x-authenticated-user-id`）；配置 `AUTH_SHARED_SECRET` 时还要求 Bearer 凭证。网关必须剥离客户端自带同名 Header。
+- **可靠性补丁**：`/api/states` 已 await；Director 入队 Promise rejection 显式捕获并发 `director_error` 事件；`createSession` 用 Lua 原子校验 owner；`addMemory` 用 Lua 原子提交「幂等标记 + 记忆行 + 摘要 + 事件流水」；PEL 恢复有 in-flight 去重、独立恢复 consumer、3 次重试后死信。
+- **实体记忆召回**：`memoryCandidates` 可带 `entity/entityType`；宠物名/人名/项目名等单实体即可高置信召回，不受「长查询两词命中」门槛限制。
+- **用户认知更新闭环**：Director 可输出 `profileUpdates / emotionUpdate / relationshipUpdate`，代码做字段白名单、置信度、证据校验后写入 Redis；无充分证据就返回空/null。画像/情绪/关系不会因一次闲聊被强行改写。
 - **真实模式启动前必须配置 `REDIS_URL`**，并开启 AOF + RDB（Redis 承担持久化，不能当纯缓存）。
 
 ```bash
@@ -189,7 +193,7 @@ npm run start:redis
 
 **长期陪伴模拟器（P1）**：`npm run sim:companion`。用户由另一个真实模型扮演，私有背景不暴露给陪伴系统；陪伴侧仍走真实 Generator + Director；最后独立 Evaluator 只读评测。`SIM_RUNTIME=redis` 才是真实持久化评测；`SIM_RUNTIME=memory` 仅本地联调，不能作为结论。脚本用可控时钟模拟第 1/3/7/14/21/30 天，无需真实等待。
 
-> 本环境没有 Redis 服务，Redis 模式用内存假 Redis 做确定性单测（隔离、幂等、乱序、记忆闭环、跨会话历史、Stream 队列、PEL 恢复、异步 await），未做真实 Redis 联调/WATCH 并发/AOF 重启验证。`npm test` 202/202。本地联调跑通 12 轮三方真实模型链路；第 31 天模型把猫名「芝麻」误当成食材，随后自行承认串线——评测器给出连续性 4/5、自然度 4/5、编造风险 2/5。
+> 本环境没有 Redis 服务，Redis 模式用内存假 Redis 做确定性单测（隔离、幂等、乱序、记忆闭环、跨会话历史、Stream 队列、PEL 恢复、异步 await、身份边界、原子 Lua 模拟、实体召回），未做真实 Redis 联调/WATCH 并发/AOF 重启验证。`npm test` 211/211。本地联调跑通 12 轮三方真实模型链路；第 31 天模型把猫名「芝麻」误当成食材，随后自行承认串线——评测器给出连续性 4/5、自然度 4/5、编造风险 2/5。
 
 > 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）。
 

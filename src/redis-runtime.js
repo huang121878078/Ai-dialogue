@@ -140,23 +140,32 @@ export async function createRedisRuntime({
     const userId = String(input.userId ?? 'default');
     const eventId = String(input.eventId ?? '');
     if (!eventId) return { added: 0, skipped: 'no_event_id' };
-    // 事件级幂等：重复投递的 Director 结果不会重复写入记忆
-    const addedEvent = await redis.sadd(userKey(userId, 'memoryEvents'), eventId);
-    if (addedEvent === 0) return { added: 0, skipped: 'duplicate' };
     const rows = buildMemoryRows(input);
-    for (const row of rows) {
-      await redis.rpush(userKey(userId, 'memories'), j(row));
-    }
-    if (rows.length) {
-      await redis.lpush(userKey(userId, 'events'), j({
-        at: new Date().toISOString(), type: 'memories_committed', userId,
-        eventId, turnId: input.turnId, count: rows.length,
-      }));
-      // 摘要更新同时落到用户 summary（来自 Director 的真实输出，不是预设画像）
-      const summary = rows.find((r) => r.kind === 'summary_update');
-      if (summary) await setSummary(userId, summary.content);
-    }
-    return { added: rows.length, skipped: null };
+    const summary = rows.find((r) => r.kind === 'summary_update');
+    const eventRow = j({
+      at: new Date().toISOString(), type: 'memories_committed', userId,
+      eventId, turnId: input.turnId, count: rows.length,
+    });
+    // 幂等标记 + 记忆行 + 摘要 + 事件流水必须在同一个 Lua 脚本里提交，
+    // 否则「先 SADD 再 RPUSH」中途崩溃会让后续重试因 duplicate 永久丢数据。
+    const result = await redis.eval(`
+      if redis.call('SADD', KEYS[1], ARGV[1]) == 0 then return {0, 0} end
+      for i = 4, #ARGV do redis.call('RPUSH', KEYS[2], ARGV[i]) end
+      redis.call('LPUSH', KEYS[3], ARGV[2])
+      if ARGV[3] ~= '' then redis.call('SET', KEYS[4], ARGV[3]) end
+      return {1, #ARGV - 3}
+    `, 4,
+      userKey(userId, 'memoryEvents'),
+      userKey(userId, 'memories'),
+      userKey(userId, 'events'),
+      userKey(userId, 'summary'),
+      eventId, eventRow, summary ? j(summary.content) : '',
+      ...rows.map((r) => j(r))
+    );
+    const [committed, count] = Array.isArray(result) ? result.map(Number) : [0, 0];
+    return committed === 1
+      ? { added: count, skipped: null }
+      : { added: 0, skipped: 'duplicate' };
   }
 
   async function searchMemories(userId, query, options = {}) {
@@ -164,7 +173,10 @@ export async function createRedisRuntime({
     const persisted = raw.map((line) => parse(line, null)).filter(Boolean);
     const pool = [
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
-      ...persisted.map((m) => ({ content: m.content, status: m.status, source: m.kind, turnId: m.turnId })),
+      ...persisted.map((m) => ({
+        ...m,
+        content: m.content, status: m.status, source: m.kind, turnId: m.turnId,
+      })),
     ];
     return searchMemoryPool(pool, query, options);
   }
@@ -190,14 +202,22 @@ export async function createRedisRuntime({
   async function createSession(userId, sessionId) {
     const id = String(sessionId ?? `s_${Date.now()}`);
     const metaKey = k('session', id, 'meta');
-    const existing = parse(await redis.get(metaKey), null);
-    if (existing) {
-      if (String(existing.userId) !== String(userId)) throw new Error('会话归属校验失败：该 sessionId 属于其他用户');
-      await redis.sadd(k('user', String(userId), 'sessions'), id);
-      return id;
-    }
-    await redis.setnx(metaKey, j({ userId: String(userId), createdAt: new Date().toISOString() }));
-    await redis.sadd(k('user', String(userId), 'sessions'), id);
+    const sessionsKey = k('user', String(userId), 'sessions');
+    const meta = j({ userId: String(userId), createdAt: new Date().toISOString() });
+    // 用 Lua 原子完成「检查 owner → 建 meta → 写用户会话索引」，
+    // 避免并发 GET→SETNX→SADD 时把别人的 sessionId 错误挂到自己名下。
+    const result = await redis.eval(`
+      local existing = redis.call('GET', KEYS[1])
+      if existing then
+        local ok, decoded = pcall(cjson.decode, existing)
+        if not ok or tostring(decoded.userId) ~= ARGV[1] then return -1 end
+      else
+        redis.call('SET', KEYS[1], ARGV[3])
+      end
+      redis.call('SADD', KEYS[2], ARGV[2])
+      return 1
+    `, 2, metaKey, sessionsKey, String(userId), id, meta);
+    if (Number(result) === -1) throw new Error('会话归属校验失败：该 sessionId 属于其他用户');
     return id;
   }
 
@@ -259,15 +279,19 @@ export async function createRedisRuntime({
    * 超过 maxAttempts 的任务进死信 Stream，不再无限重试。
    */
   async function recoverDirectorTasks({
-    consumer = 'recoverer', minIdleMs = 60_000, count = 10, maxAttempts = 3, now = Date.now(),
+    consumer = 'recoverer', minIdleMs = 60_000, count = 10, maxAttempts = 3,
+    skipIds = [], now = Date.now(),
   } = {}) {
     await ensureDirectorGroup();
+    const skip = new Set((skipIds ?? []).map(String));
     const result = await redis.xautoclaim(
-      directorStream, directorGroup, consumer, minIdleMs, '0-0', 'COUNT', count
+      directorStream, directorGroup, consumer, minIdleMs, '0-0', 'COUNT', count + skip.size
     );
     const entries = Array.isArray(result) ? (result[1] ?? []) : [];
     const recovered = [];
     for (const [id, fields] of entries) {
+      // 本进程正在处理的任务不能被恢复逻辑重复认领
+      if (skip.has(String(id))) continue;
       const attempts = (await redis.hincrby(attemptsKey, id, 1)) || 1;
       const payload = parse(fields.payload, null);
       if (attempts > maxAttempts) {

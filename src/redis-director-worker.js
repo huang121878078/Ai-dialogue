@@ -17,32 +17,42 @@ export function startRedisDirectorWorker({
   block = 5000,
   count = 5,
   recoverIntervalMs = 15_000,
-  minIdleMs = 60_000,
+  // 大于常见 Director 长尾耗时；配合 inFlight 集合防止「还在执行就被认领」
+  minIdleMs = 300_000,
   maxAttempts = 3,
   onError = (err) => console.warn(`[redis-director] 分析失败：${err?.message ?? err}`),
 } = {}) {
   let stopped = false;
   let loopPromise = null;
   let recoverTimer = null;
+  const inFlight = new Set();
+  const recoverConsumer = `${consumer}:recovery`;
 
   async function processTask(task) {
     if (!task?.payload) {
       await runtime.ackDirectorTask(task.id);
       return;
     }
+    // 进程内 in-flight 保护：即使 XAUTOCLAIM 认领了长任务，也不会重复 analyze
+    if (inFlight.has(task.id)) return;
+    inFlight.add(task.id);
     try {
       await director.analyze(task.payload);
       await runtime.ackDirectorTask(task.id);
     } catch (err) {
       onError(err);
       // 不 ACK：保留在 PEL，等待 XAUTOCLAIM 重试
+    } finally {
+      inFlight.delete(task.id);
     }
   }
 
   async function recover() {
     try {
+      // 用独立 consumer 认领 PEL，避免与正常 XREADGROUP 消费流混在一起
       const tasks = await runtime.recoverDirectorTasks({
-        consumer, minIdleMs, count, maxAttempts,
+        consumer: recoverConsumer, minIdleMs, count, maxAttempts,
+        skipIds: [...inFlight],
       });
       for (const task of tasks) await processTask(task);
     } catch (err) {

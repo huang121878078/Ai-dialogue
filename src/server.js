@@ -19,6 +19,7 @@ import { createAsyncDirector } from './async-director.js';
 import { createEpisodicMemory } from './episodic-memory.js';
 import { createRedisRuntime, createRedisStateManager, createRedisMemoryStore } from './redis-runtime.js';
 import { startRedisDirectorWorker } from './redis-director-worker.js';
+import { resolveUserId } from './identity.js';
 
 /** S 模式（低延迟新架构）的持续状态、情景记忆与异步 Director */
 let globalStateManager = null;
@@ -234,7 +235,13 @@ async function handleChat(req, res, client, data) {
   }
 
   const { message, mode, history, includeThinking, enableSearch, sessionId, userId } = body ?? {};
-  const realUserId = typeof userId === 'string' && userId.trim() ? userId.trim() : 'default';
+  let realUserId;
+  try {
+    realUserId = resolveUserId(req, userId, { allowClientUserId: PERSISTENCE !== 'redis' });
+  } catch (err) {
+    sendJson(res, err.status ?? 401, { error: err.message });
+    return;
+  }
   let realSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
   let effectiveHistory = Array.isArray(history) ? history : [];
   let persistedSequence;
@@ -403,6 +410,8 @@ async function main() {
       client,
       stateManager: globalStateManager,
       memoryStore: globalMemoryStore,
+      // 用户画像 / 情绪 / 关系的真实更新入口（模型只提候选，Redis 负责持久化）
+      userStore: globalRuntime,
       // 真实 Director 任务写入 Redis Stream，进程内队列被绕过
       queueAdapter: { enqueue: (event) => globalRuntime.enqueueDirectorTask(event) },
     });
@@ -517,9 +526,13 @@ async function main() {
         return;
       }
       const body = await readJsonBody(req).catch(() => ({}));
-      const userId = String(body?.userId ?? 'test_user_001').trim();
-      const result = await globalRuntime.initializeUser(userId);
-      sendJson(res, 200, { userId, ...result });
+      try {
+        const userId = resolveUserId(req, body?.userId ?? 'test_user_001', { allowClientUserId: false });
+        const result = await globalRuntime.initializeUser(userId);
+        sendJson(res, 200, { userId, ...result });
+      } catch (err) {
+        sendJson(res, err.status ?? 401, { error: err.message });
+      }
       return;
     }
 
@@ -529,7 +542,13 @@ async function main() {
         return;
       }
       const url = new URL(req.url ?? '/', 'http://localhost');
-      const targetUserId = url.searchParams.get('userId') ?? 'default';
+      let targetUserId;
+      try {
+        targetUserId = resolveUserId(req, url.searchParams.get('userId'), { allowClientUserId: false });
+      } catch (err) {
+        sendJson(res, err.status ?? 401, { error: err.message });
+        return;
+      }
       const sessionId = url.searchParams.get('sessionId') ?? '';
       const limit = Number(url.searchParams.get('limit') ?? 40);
       if (!sessionId) {
@@ -548,13 +567,18 @@ async function main() {
     if (req.method === 'GET' && urlPath === '/api/states') {
       // S 模式：查看当前持续状态（用于验证 resolve / retract / 乱序保护）
       const url = new URL(req.url ?? '/', 'http://localhost');
-      const targetUserId = url.searchParams.get('userId') ?? 'default';
+      const targetUserId = resolveUserId(req, url.searchParams.get('userId'), { allowClientUserId: PERSISTENCE !== 'redis' });
       const status = url.searchParams.get('status') ?? 'active';
-      sendJson(res, 200, {
-        userId: targetUserId,
-        version: globalStateManager.getVersion(targetUserId),
-        states: globalStateManager.getStates(targetUserId, { status }),
-      });
+      try {
+        // 本地实现同步、Redis 实现异步；Promise.all 两者都兼容
+        const [version, states] = await Promise.all([
+          globalStateManager.getVersion(targetUserId),
+          globalStateManager.getStates(targetUserId, { status }),
+        ]);
+        sendJson(res, 200, { userId: targetUserId, version, states });
+      } catch (err) {
+        sendJson(res, 500, { error: err?.message ?? String(err) });
+      }
       return;
     }
 

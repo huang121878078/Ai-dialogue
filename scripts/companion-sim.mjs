@@ -81,7 +81,11 @@ if (runtimeMode === 'redis') {
   memoryStore = createEpisodicMemory({ filePath: path.join(tmp, 'memories.jsonl'), staticMemories: [] });
 }
 
-const director = createAsyncDirector({ client, stateManager, memoryStore, logDir: RESULTS });
+const director = createAsyncDirector({
+  client, stateManager, memoryStore,
+  userStore: redisRuntime, // Redis 模式下把画像/情绪/关系更新写回 Redis
+  logDir: RESULTS,
+});
 
 /**
  * 用户模拟器：只看自己的私密背景与阶段任务，不接触陪伴系统的记忆/状态。

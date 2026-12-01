@@ -39,7 +39,10 @@ function renderStates(states) {
 function renderMemories(memories) {
   if (!Array.isArray(memories) || memories.length === 0) return '（本轮不注入长期记忆）';
   return memories
-    .map((m) => `- 【用户的记忆】${m.content ?? m.value}（状态：${m.status ?? 'confirmed'}）`)
+    .map((m) => {
+      const entity = m.entity ? `（实体：${m.entity}${m.entityType ? ` / ${m.entityType}` : ''}）` : '';
+      return `- 【用户的记忆】${m.content ?? m.value}（状态：${m.status ?? 'confirmed'}）${entity}`;
+    })
     .join('\n');
 }
 

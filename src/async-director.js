@@ -45,10 +45,49 @@ const STATE_CHANGE_SCHEMA = {
         properties: {
           content: { type: 'string' },
           reason: { type: 'string' },
+          entity: { type: ['string', 'null'] },
+          entityType: { type: ['string', 'null'] },
         },
         required: ['content', 'reason'],
         additionalProperties: false,
       },
+    },
+    profileUpdates: {
+      type: 'array',
+      maxItems: 5,
+      items: {
+        type: 'object',
+        properties: {
+          field: { type: 'string', enum: ['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference'] },
+          value: { type: ['string', 'array', 'null'] },
+          confidence: { type: 'number' },
+          evidence: { type: 'string' },
+        },
+        required: ['field', 'value', 'confidence', 'evidence'],
+        additionalProperties: false,
+      },
+    },
+    emotionUpdate: {
+      type: 'object',
+      properties: {
+        recentEmotion: { type: ['string', 'null'] },
+        trend: { type: ['string', 'null'] },
+        confidence: { type: 'number' },
+        evidence: { type: 'string' },
+      },
+      required: ['recentEmotion', 'trend', 'confidence', 'evidence'],
+      additionalProperties: false,
+    },
+    relationshipUpdate: {
+      type: 'object',
+      properties: {
+        stage: { type: ['string', 'null'] },
+        familiarity: { type: 'number' },
+        note: { type: ['string', 'null'] },
+        evidence: { type: 'string' },
+      },
+      required: ['stage', 'familiarity', 'note', 'evidence'],
+      additionalProperties: false,
     },
   },
   required: ['stateChanges', 'summaryUpdate', 'memoryCandidates'],
@@ -82,7 +121,7 @@ function extractJson(text) {
  * @param {{ client: object, stateManager: object, memoryStore?: object, emit?: Function,
  *          logDir?: string, onUpdate?: Function }} options
  */
-export function createAsyncDirector({ client, stateManager, memoryStore, emit = () => {}, logDir, onUpdate, queueAdapter = null }) {
+export function createAsyncDirector({ client, stateManager, memoryStore, userStore = null, emit = () => {}, logDir, onUpdate, queueAdapter = null }) {
   /** @type {Array<object>} 待处理事件（单队列，按入队顺序） */
   const queue = [];
   let running = false;
@@ -101,6 +140,72 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
     return new Promise((resolve) => waiters.push(resolve));
   }
 
+  /**
+   * 用户认知更新：模型只提出候选，代码做字段白名单、置信度和来源校验后再提交。
+   * 没有充分证据就返回 null，不强制更新画像/情绪/关系。
+   */
+  async function applyUserUpdates(event, parsed) {
+    if (!userStore) return { profile: [], emotion: null, relationship: null };
+    const MIN = 0.7;
+    const evidenceOk = (s) => typeof s === 'string' && s.trim().length > 0;
+    const result = { profile: [], emotion: null, relationship: null };
+
+    const allowedFields = new Set(['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference']);
+    for (const raw of Array.isArray(parsed.profileUpdates) ? parsed.profileUpdates : []) {
+      if (!raw || !allowedFields.has(raw.field) || !evidenceOk(raw.evidence)) continue;
+      if (!(Number(raw.confidence) >= MIN)) continue;
+      let value = raw.value;
+      if (Array.isArray(value)) value = value.filter((x) => typeof x === 'string' && x.trim()).slice(0, 20);
+      else if (typeof value === 'string') value = value.trim();
+      else if (value !== null) continue;
+      if (value === null || value === '' || (Array.isArray(value) && !value.length)) continue;
+      if (typeof userStore.patchProfile !== 'function') continue;
+      await userStore.patchProfile(event.userId, { [raw.field]: value }, {
+        source: `director:${event.turnId}`,
+        confidence: Number(raw.confidence),
+        evidence: raw.evidence.trim(),
+      });
+      result.profile.push({ field: raw.field, value, confidence: Number(raw.confidence) });
+    }
+
+    const emo = parsed.emotionUpdate;
+    if (emo && evidenceOk(emo.evidence) && Number(emo.confidence) >= MIN && typeof userStore.setEmotion === 'function') {
+      const current = typeof userStore.getEmotion === 'function' ? await userStore.getEmotion(event.userId) : {};
+      const next = {
+        ...current,
+        recentEmotion: typeof emo.recentEmotion === 'string' ? emo.recentEmotion.trim() : null,
+        trend: typeof emo.trend === 'string' ? emo.trend.trim() : null,
+        confidence: Number(emo.confidence),
+        evidence: emo.evidence.trim(),
+        sourceTurnId: event.turnId,
+        updatedAt: new Date().toISOString(),
+      };
+      await userStore.setEmotion(event.userId, next);
+      result.emotion = { recentEmotion: next.recentEmotion, trend: next.trend };
+    }
+
+    const rel = parsed.relationshipUpdate;
+    if (rel && evidenceOk(rel.evidence) && Number.isFinite(Number(rel.familiarity)) &&
+        Number(rel.familiarity) >= 0 && Number(rel.familiarity) <= 1 &&
+        typeof userStore.setRelationship === 'function') {
+      const current = typeof userStore.getRelationship === 'function' ? await userStore.getRelationship(event.userId) : {};
+      const next = {
+        ...current,
+        stage: typeof rel.stage === 'string' && rel.stage.trim() ? rel.stage.trim() : current.stage ?? null,
+        familiarity: Number(rel.familiarity),
+        notes: typeof rel.note === 'string' && rel.note.trim()
+          ? [...(Array.isArray(current.notes) ? current.notes : []), rel.note.trim()].slice(-20)
+          : current.notes ?? [],
+        evidence: rel.evidence.trim(),
+        sourceTurnId: event.turnId,
+        updatedAt: new Date().toISOString(),
+      };
+      await userStore.setRelationship(event.userId, next);
+      result.relationship = { stage: next.stage, familiarity: next.familiarity };
+    }
+    return result;
+  }
+
   async function analyze(event) {
     const startedAt = Date.now();
     const system = await loadPrompt();
@@ -112,6 +217,9 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
       `sessionId: ${event.sessionId}`,
       `当前活跃状态（供你判断是新增、确认还是解决）：`,
       JSON.stringify(currentStates, null, 2),
+      '',
+      `当前用户认知基线（只有证据充分才更新，没变化就留空/null）：`,
+      JSON.stringify(event.userContext ?? {}, null, 2),
       '',
       `用户本轮消息：${event.message}`,
       `AI 本轮回复：${event.reply}`,
@@ -161,6 +269,8 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
         })
       : { added: 0, skipped: 'no_store' };
 
+    const userUpdates = await applyUserUpdates(event, parsed);
+
     const payload = {
       turnId: event.turnId,
       sequence: event.sequence,
@@ -168,6 +278,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
       summaryUpdate: parsed.summaryUpdate ?? null,
       memoryCandidates: parsed.memoryCandidates ?? [],
       memoryWrite,
+      userUpdates,
       latencyMs: Date.now() - startedAt,
       tokens: { input: res.promptTokens ?? 0, output: res.completionTokens ?? 0 },
     };

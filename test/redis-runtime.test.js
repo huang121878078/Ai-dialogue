@@ -62,6 +62,44 @@ function makeFakeRedis() {
       return [[stream, batch]];
     },
     async xack() { return 1; },
+    async eval(script, numkeys, ...args) {
+      const keys = args.slice(0, numkeys);
+      const argv = args.slice(numkeys);
+      if (script.includes('cjson.decode')) {
+        // createSession 的原子 Lua
+        const [metaKey, sessionsKey] = keys;
+        const [uid, sid, metaJson] = argv;
+        const existing = strings.get(metaKey);
+        if (existing) {
+          const decoded = JSON.parse(existing);
+          if (String(decoded.userId) !== String(uid)) return -1;
+        } else {
+          strings.set(metaKey, metaJson);
+        }
+        const s = sets.get(sessionsKey) ?? new Set();
+        s.add(sid);
+        sets.set(sessionsKey, s);
+        return 1;
+      }
+      if (script.includes("redis.call('SADD', KEYS[1], ARGV[1])")) {
+        // addMemory 的原子 Lua
+        const [eventSetKey, memoriesKey, eventsKey, summaryKey] = keys;
+        const [eventId, eventRow, summaryJson, ...rows] = argv;
+        const s = sets.get(eventSetKey) ?? new Set();
+        if (s.has(eventId)) return [0, 0];
+        s.add(eventId);
+        sets.set(eventSetKey, s);
+        const list = lists.get(memoriesKey) ?? [];
+        for (const row of rows) list.push(row);
+        lists.set(memoriesKey, list);
+        const events = lists.get(eventsKey) ?? [];
+        events.unshift(eventRow);
+        lists.set(eventsKey, events);
+        if (summaryJson) strings.set(summaryKey, summaryJson);
+        return [1, rows.length];
+      }
+      throw new Error('fake redis: unknown eval script');
+    },
     async hincrby(k, field, by) {
       const map = sets.get(k) ?? new Map();
       const key = `${field}`;
@@ -206,6 +244,45 @@ test('异步 Director：状态读取、提交与记忆写入都真正 await', as
   });
   assert.deepEqual(payload.commit.applied, [{ stateId: 'x:1' }]);
   assert.deepEqual(payload.memoryWrite, { added: 2, skipped: null });
+});
+
+test('Director 用户认知更新：画像/情绪/关系按证据提交，无变化不强写', async () => {
+  const rt = await makeRuntime();
+  await rt.initializeUser('u');
+  const client = {
+    async chatCompletion() {
+      return {
+        content: JSON.stringify({
+          stateChanges: [],
+          summaryUpdate: null,
+          memoryCandidates: [],
+          profileUpdates: [
+            { field: 'nickname', value: '小北', confidence: 0.9, evidence: '用户说：叫我小北' },
+            { field: 'nickname', value: '黑客', confidence: 0.3, evidence: '模型猜的' },
+          ],
+          emotionUpdate: {
+            recentEmotion: '开心', trend: '刚升职', confidence: 0.92, evidence: '用户明确说升职了',
+          },
+          relationshipUpdate: {
+            stage: 'familiar', familiarity: 0.6, note: '开始主动分享生活', evidence: '用户连续三轮主动分享',
+          },
+        }),
+        promptTokens: 20, completionTokens: 20,
+      };
+    },
+  };
+  const director = createAsyncDirector({
+    client, stateManager: createRedisStateManager(rt), memoryStore: createRedisMemoryStore(rt),
+    userStore: rt, logDir: null,
+  });
+  const payload = await director.analyze({
+    userId: 'u', sessionId: 's', turnId: 't1', sequence: 1,
+    message: '叫我小北，我升职了', reply: '恭喜',
+  });
+  assert.equal((await rt.getProfile('u')).nickname, '小北');
+  assert.equal((await rt.getEmotion('u')).recentEmotion, '开心');
+  assert.equal((await rt.getRelationship('u')).familiarity, 0.6);
+  assert.equal(payload.userUpdates.profile.length, 1, '低置信度画像候选应被拒绝');
 });
 
 test('空白用户不包含静态画像或实验记忆', async () => {

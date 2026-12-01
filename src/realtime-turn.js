@@ -199,14 +199,34 @@ export async function runRealtimeTurn({
     const event = {
       eventId, userId, sessionId, turnId, sequence,
       message, reply: parsed.text,
+      // 供 Director 判断画像/情绪/关系变化；不是模型结论，只是当前 Redis 中的事实基线
+      userContext: {
+        profile: data.userProfile ?? {},
+        emotion: data.emotion ?? {},
+        relationship: data.relationship ?? {},
+        summary: data.summary ?? data.userProfile?.summary ?? '',
+      },
       occurredAt: new Date().toISOString(),
       schemaVersion: 1,
     };
-    // enqueue() 只做入队（Director 内部用 setImmediate 启动分析），不做任何模型等待
+    // enqueue() 只做入队（Director 内部用 setImmediate 启动分析），不等待任何模型调用。
+    // Redis enqueue 返回 Promise：必须显式吞掉 rejection，避免未处理的 Promise rejection；
+    // 但绝不 await，否则会把入队 I/O 加进首字延迟。
     try {
-      director?.enqueue(event);
+      const enqueueResult = director?.enqueue(event);
+      if (enqueueResult && typeof enqueueResult.then === 'function') {
+        enqueueResult.catch((err) => {
+          console.error(`[realtime] Director 事件入队失败（eventId=${eventId}）：${err?.message ?? err}`);
+          emit?.('director_error', {
+            eventId,
+            message: err?.message ?? String(err),
+            note: '入队失败，本轮回复不受影响；该事件需由 Outbox/重试机制补偿',
+          });
+        });
+      }
     } catch (err) {
-      console.warn(`[realtime] 异步事件入队失败（不影响回复）：${err?.message ?? err}`);
+      console.error(`[realtime] Director 事件入队失败（eventId=${eventId}）：${err?.message ?? err}`);
+      emit?.('director_error', { eventId, message: err?.message ?? String(err) });
     }
 
     logger.log({

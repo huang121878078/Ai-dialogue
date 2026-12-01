@@ -76,6 +76,21 @@ test('S 模式：仅一次 Generator 调用；Director 不参与实时链路；�
   assert.equal(enqueued[0].sequence, 1);
 });
 
+test('Redis Director 入队 Promise 失败不抛到实时链路，也不增加 Director 调用', async () => {
+  const client = makeClient();
+  const director = {
+    enqueue: () => Promise.reject(new Error('XADD failed')),
+  };
+  const events = [];
+  const result = await runRealtimeTurn({
+    client, data, message: '我感冒了', history: [], now: NOW, logDir: LOG_DIR, director,
+    emit: (event, payload) => events.push({ event, payload }),
+  });
+  assert.equal(result.reply, REPLY);
+  assert.equal(client.calls.filter((c) => c.kind === 'director').length, 0);
+  assert.ok(events.some((e) => e.event === 'director_error'));
+});
+
 test('异步 Director 在 done 之后才提交状态；不影响已发出的回复', async () => {
   const events = [];
   const stateManager = createStateManager();

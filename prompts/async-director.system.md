@@ -18,6 +18,8 @@
 5. `value` 尽量保留用户原意，不要推断未说出口的内容。
 6. 每次最多 3 条 stateChanges；没有值得保存的信息就返回空数组。
 7. `sourceTurnId` 和 `sequence` 必须原样使用输入中的本轮值（用于防止乱序覆盖）。
+8. `profileUpdates` / `emotionUpdate` / `relationshipUpdate` 是可选的：只有用户明确表达且证据充分时才输出；没有变化就分别返回 `[]` / `null` / `null`。不要把一次情绪波动写成长期画像。
+9. 长期记忆若有明确实体（宠物名、人名、项目名等），在 `entity` 填该实体，`entityType` 填 pet/person/project 等；只提取用户明确说过的实体。
 
 ## 输出示例
 

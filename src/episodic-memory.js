@@ -74,6 +74,9 @@ export function buildMemoryRows({
     rows.push({
       eventId, userId, turnId, at, kind: 'director_candidate',
       content, reason: String(c.reason ?? 'Director 异步提取'), status: 'confirmed',
+      // 实体型记忆的结构化索引：宠物名/人名/项目名等单实体即可高置信召回
+      entity: typeof c.entity === 'string' && c.entity.trim() ? c.entity.trim() : null,
+      entityType: typeof c.entityType === 'string' && c.entityType.trim() ? c.entityType.trim() : null,
     });
   }
   if (typeof summaryUpdate === 'string' && summaryUpdate.trim()) {
@@ -90,10 +93,16 @@ export function searchMemoryPool(pool, query, { limit = 3, minScore = 0.2 } = {}
   const qWords = keywordsOf(query);
   if (!qWords.size || !Array.isArray(pool)) return [];
   const idf = buildIdf(qWords, pool);
-  return pool
-    .map((m) => {
-      let score = relevance(qWords, m.content, idf);
-      if (m.status === 'inferred' || /^推测/.test(m.content)) score *= 0.4;
+    return pool
+      .map((m) => {
+        let score = relevance(qWords, m.content, idf);
+        // 精确实体召回：高区分度实体（宠物名/人名/项目名）单独命中即可，
+        // 不受「长查询至少两个词」的通用规则限制。
+        const entity = String(m.entity ?? '').trim();
+        if (entity.length >= 2 && String(query).includes(entity)) {
+          score = Math.max(score, entity.length >= 3 ? 0.75 : 0.6);
+        }
+        if (m.status === 'inferred' || /^推测/.test(m.content)) score *= 0.4;
       return { ...m, _score: Math.round(score * 1000) / 1000 };
     })
     .filter((m) => m._score >= minScore && !['expired', 'retracted', 'disputed', 'inferred'].includes(m.status))
@@ -141,7 +150,10 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
     const persisted = loadAll().filter((r) => r.userId === userId && r.kind !== 'retracted');
     const pool = [
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
-      ...persisted.map((m) => ({ content: m.content, status: m.status, source: m.kind, turnId: m.turnId })),
+      ...persisted.map((m) => ({
+        ...m,
+        content: m.content, status: m.status, source: m.kind, turnId: m.turnId,
+      })),
     ];
     return searchMemoryPool(pool, query, { limit, minScore });
   }
