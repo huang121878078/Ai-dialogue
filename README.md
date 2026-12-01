@@ -112,14 +112,35 @@ S 模式前端新增「状态」面板，可直接查看异步沉淀的结果；
 自测命令：
 
 ```bash
-npm run test:realtime   # 22 个确定性单测（含角色认知检索、记忆闭环、乱序与状态冲突）
+npm run test:realtime   # 34 个确定性单测（含角色认知检索、记忆闭环、乱序与状态冲突）
 npm run live:smoke      # 真实调用 DeepSeek，跑感冒→股票→康复→纠正→乱序 10 项断言
 npm run review:dialogue # 真实 9 轮对话评审，输出 results/dialogue-review-*.jsonl
 ```
 
 `review:dialogue` 的 JSONL 每轮一行，包含：用户输入 / 回复 / **完整 Generator Prompt** / 注入的用户状态与记忆 / 角色认知快照 / 异步 Director 结果与状态提交 / TTFT 指标。评审脚本每轮从干净状态启动，避免上一轮演练污染证据。
 
-> 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）；模型偶尔会泛化出未记录的角色阅读状态（如「一本讲城市和人的书」），但未再编造具体书名。这两项需要后续用真实用户数据继续观察，不建议先靠加更多硬规则压掉。
+### S3 上下文层修正（第二轮日志审查后）
+
+按外部审查的三个 P0 + 两个 P1 修改，重点从「继续加 Prompt 禁令」转为**修数据边界**：
+
+1. **角色当前活动注入**：`persona.json` 的 `characterState.currentActivities` 是角色当前行为的唯一数据源（带 status/source/updatedAt）；`character-context.js` 在用户问「最近在读什么 / 在忙什么」或话题相关时注入。实测第 7 轮从编造「一本讲咖啡的书」变为回答「正在重读特德·姜的《你一生的故事》」。
+2. **字符串展开 Bug**：`toConversationView().currentInterests` 是字符串数组，旧代码把它当 focus 候选对象展开，Prompt 里出现 `{"0":"科","1":"幻"...}`。现在 focus 只取 `current_focus`，字符串/对象分开处理，且不再把 currentInterests 重复当 focus。
+3. **Context Relevance Engine**：`src/state-relevance.js`（零 LLM）**不含任何业务词表**，不按类别写 if-else。评分只用通用信号：词法重叠、第一人称自述结构、时间有效性、置信度、话题延续桥接、词级肯否极性、top-N 预算。任意未预设的话题组合走同一套逻辑；判断失败宁可不注入，状态仍完整保留在 StateManager。
+4. **记忆召回评分**：`episodic-memory.js` 用平滑 IDF 自动压低高频泛词（无人工词表），叠加词级相关性与 inferred 降权 0.4，相关性不足返回空。
+5. **闭环集成测试**：`test/memory-loop.test.js` 用 Mock Director 验证「候选写入 JSONL → 下一轮检索 → Generator Prompt 收到」。
+
+其他：菜单式追问改为正反例表格并允许不提问；前端新增 `clientFirstRenderMs`（点击发送 → 首字真正渲染），区别于服务端 TTFT。
+
+```bash
+npm test                # 176 项
+npm run test:realtime   # 39 项（含任意话题组合、自述重激活、源码无业务词断言、记忆闭环）
+npm run live:smoke      # 11 项真实 API 断言（同时验证「该注入时注入」和「不该注入时不注入」）
+npm run review:dialogue # 9 轮真实对话，JSONL 每轮含 statesInjected / stateSelection / 完整 Prompt
+```
+
+> 残留：状态筛选已保证感冒不进股票话题的 Prompt，但模型仍可能从**上一轮对话历史**（用户上一轮亲口说的感冒）自行建立联系。这属于历史上下文与模型推理问题，不是状态注入污染；若要彻底消除需要引入历史摘要/话题切分，代价是损失即时连续性，暂不做。
+
+> 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）。
 
 ### 对话质量约束（回复形态 + 机器自检）
 

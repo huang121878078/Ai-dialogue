@@ -54,7 +54,7 @@ function expandQuery(message) {
  * @param {{ data: object, message: string, limits?: object }} params
  */
 export function buildCharacterContext({ data = {}, message = '', limits = {} } = {}) {
-  const max = { interests: 2, beliefs: 2, knowledge: 2, preferences: 2, ...limits };
+  const max = { activities: 2, interests: 2, beliefs: 2, knowledge: 2, preferences: 2, ...limits };
   const qWords = keywordsOf(expandQuery(message));
   const persona = data.persona ?? {};
   const core = data.characterCore ?? {};
@@ -78,6 +78,20 @@ export function buildCharacterContext({ data = {}, message = '', limits = {} } =
       .slice(0, limit)
       .map((x) => ({ ...x.item, _relevance: Math.round(x.s * 100) / 100 }));
   };
+
+  // 角色当前活动：唯一数据源是 persona.characterState.currentActivities。
+  // 用户问「最近在读什么 / 在忙什么 / 最近怎么样」时直接注入；其他话题只在词法相关时带一句。
+  const activitySource = Array.isArray(persona.characterState?.currentActivities)
+    ? persona.characterState.currentActivities
+    : [];
+  const asksAboutActivity = /读什么|在读|看书|最近.*(忙|干嘛|做什么|怎么样)|日常|生活里|这段时间/.test(String(message));
+  const activities = activitySource
+    .filter((a) => a && (a.status ?? 'active') === 'active')
+    .map((a) => ({ ...a, s: score(qWords, `${a.type ?? ''} ${a.description ?? ''}`) }))
+    .filter((a) => a.s > 0 || asksAboutActivity)
+    .sort((a, b) => b.s - a.s)
+    .slice(0, (max.activities ?? 2))
+    .map((a) => ({ ...a, _relevance: Math.round(a.s * 100) / 100 }));
 
   const interests = pick(
     cState.interests && cState.interests.length
@@ -106,15 +120,28 @@ export function buildCharacterContext({ data = {}, message = '', limits = {} } =
     }
   }
 
+  // 注意：toConversationView().current_focus 是字符串数组；currentInterests 已经是兴趣列表，
+  // 不能再拿来当 focus 复用（重复注入），更不能把字符串直接交给 pick()——
+  // 展开字符串会把每个汉字变成对象属性，Prompt 里出现 {"0":"科","1":"幻"...}。
+  const focusSource = Array.isArray(cState.current_focus)
+    ? cState.current_focus
+    : typeof cState.current_focus === 'string'
+      ? [cState.current_focus]
+      : [];
   const focus = pick(
-    cState.current_focus ?? cState.currentInterests ?? [],
-    (f) => (typeof f === 'string' ? f : JSON.stringify(f)),
-    1
-  ).map((f) => (typeof f === 'string' ? f : f.topic ?? JSON.stringify(f)));
+    focusSource.map((f) => (typeof f === 'string' ? { label: f } : f)),
+    (f) => String(f?.label ?? f?.topic ?? ''),
+    2
+  )
+    .map((f) => f.label ?? f.topic)
+    .filter((x) => typeof x === 'string' && x.length > 0);
 
   const lines = [
     '## 角色自己的认知（你自己的，不是用户的）',
     stable,
+    activities.length
+      ? `你当前的真实活动（可以直接据此回答近况，不要另编）：${activities.map((a) => `${a.description}（来源 ${a.source ?? 'character_state'}，更新于 ${a.updatedAt ?? '—'}）`).join('；')}`
+      : '',
     interests.length ? `你已形成的兴趣（只在相关时自然带出）：${interests.map((i) => i.topic).join('、')}` : '',
     beliefs.length ? `你自己的观点（可以坚持，不必迎合）：${beliefs.map((b) => b.statement ?? b.stance).join('；')}` : '',
     knowledge.length ? `你读到的东西（别当资料汇报）：${knowledge.map((k) => k.claim).join('；')}` : '',
@@ -125,8 +152,8 @@ export function buildCharacterContext({ data = {}, message = '', limits = {} } =
   return {
     text: lines,
     stableText: stable,
-    counts: { interests: interests.length, beliefs: beliefs.length, knowledge: knowledge.length, preferences: prefs.length, focus: focus.length },
+    counts: { activities: activities.length, interests: interests.length, beliefs: beliefs.length, knowledge: knowledge.length, preferences: prefs.length, focus: focus.length },
     version: cState.version ?? 0,
-    details: { interests, beliefs, knowledge, preferences: prefs, focus },
+    details: { activities, interests, beliefs, knowledge, preferences: prefs, focus },
   };
 }

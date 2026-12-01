@@ -56,12 +56,12 @@ const report = {
   checks: [],
 };
 
-async function turn(message, history, label) {
+async function turn(message, history, label, directorOverride = director) {
   events.length = 0;
   const before = client.__callCount ?? 0;
   const result = await runRealtimeTurn({
     client, data, message, history, sessionId: 'live_smoke', userId: 'live_user',
-    stateManager, director, emit, logDir,
+    stateManager, director: directorOverride, emit, logDir,
   });
   await director.idle();
   const llmCalls = events.filter((e) => e.event === 'message_start').length;
@@ -105,6 +105,15 @@ try {
     return `${s.value}（置信度 ${s.confidence}）`;
   });
 
+  // 同一个状态：用户再次自述当前状况时应被注入（证明引擎不是只会过滤）
+  // 这一轮只验证「注入判断」，挂一个不提交的 Director，避免异步分析改写状态影响后续 A/B 场景
+  const reactivate = await turn('我最近感冒又犯了，头有点疼。', t1.history, 'A1b-自述重激活', { enqueue: () => {} });
+  check('用户自述当前状况时，状态被相关性引擎注入 Generator', () => {
+    const ids = reactivate.result.stateSelection.selected.map((s) => s.key);
+    assert.ok(ids.includes('recent_illness'), `实际注入：${JSON.stringify(ids)}`);
+    return ids.join(', ');
+  });
+
   const t2 = await turn('最近股票跌得厉害，你说我该怎么办？', t1.history, 'A2-换股票话题');
   check('A2 实时链路只调用一次模型', () => {
     assert.equal(t2.result.metrics.llmCalls, 1);
@@ -116,14 +125,19 @@ try {
     assert.ok(s && s.status === 'active', `当前状态：${s?.status ?? '无'}`);
     return '仍为 active';
   });
-  check('A2 上下文快照包含感冒状态', () => {
-    const found = events.some((e) => e.event === 'message_start' && e.payload.snapshot.activeStates > 0);
-    assert.ok(found, 'message_start 未携带活跃状态数');
-    return '已注入';
+  check('A2 状态仍保留在 StateManager（换话题不丢失）', () => {
+    const s = stateManager.getStates('live_user').find((x) => x.key === 'recent_illness');
+    assert.ok(s && s.status === 'active', `当前状态：${s?.status ?? '无'}`);
+    return 'active（完整保留）';
   });
-  check('A2 状态仍保留但不强行关心（回复不提感冒）', () => {
-    assert.ok(!/感冒|头疼|身体/.test(t2.result.reply), `回复里硬塞了健康话题：${t2.result.reply}`);
-    return t2.result.reply.slice(0, 40);
+  check('A2 相关性筛选后，健康状态不进入 Generator Prompt', () => {
+    const userMsg = t2.result.generatorMessages[1].content;
+    const start = userMsg.indexOf('## 用户持续状态');
+    const end = userMsg.indexOf('## 相关长期记忆');
+    const block = userMsg.slice(start, end);
+    assert.ok(!/感冒|头疼|身体/.test(block), `状态分区仍有健康信息：${block}`);
+    assert.equal(t2.result.stateSelection.selected.length, 0);
+    return '状态分区为空，未注入';
   });
 
   // --- 场景 B：明确康复 ---

@@ -16,6 +16,10 @@ const state = {
   includeThinking: false,
   /** 是否开启联网搜索（百炼 enable_search，Generator 参考实时搜索结果） */
   enableSearch: false,
+  /** 客户端首字埋点：点击发送 → 首个 delta → 实际渲染 */
+  clientSendAt: null,
+  clientFirstDeltaAt: null,
+  clientFirstRenderAt: null,
 };
 
 // ---------- DOM 引用 ----------
@@ -324,7 +328,10 @@ function renderMetrics(metrics) {
       ? ['实时模型调用', `${metrics.llmCalls ?? 1} 次（Director 异步，不在首字链路）`]
       : null,
     metrics.mode === 'S'
-      ? ['模型 TTFT / 端到端首字', `${metrics.modelTTFTMs ?? '—'} ms / ${metrics.e2eTTFTMs ?? '—'} ms`]
+      ? ['模型 TTFT / 服务端首字', `${metrics.modelTTFTMs ?? '—'} ms / ${metrics.e2eTTFTMs ?? '—'} ms`]
+      : null,
+    metrics.clientFirstRenderMs != null
+      ? ['用户感知首字（点击→渲染）', `${metrics.clientFirstRenderMs} ms`]
       : null,
     metrics.mode === 'S'
       ? ['上下文组装', `${metrics.contextAssemblerMs ?? 0} ms`]
@@ -518,6 +525,9 @@ async function sendMessage() {
   if (text.length === 0) return;
 
   setSending(true);
+  state.clientSendAt = performance.now();
+  state.clientFirstDeltaAt = null;
+  state.clientFirstRenderAt = null;
   inputEl.value = '';
   createBubble('user', text);
 
@@ -616,6 +626,9 @@ async function sendMessage() {
           }
           reply += data.text;
           contentEl.textContent = reply;
+          if (state.clientFirstDeltaAt === null) state.clientFirstDeltaAt = performance.now();
+          // 首字真正出现在 DOM 的时刻（用户能看到的延迟，比服务端 TTFT 更接近体验）
+          if (state.clientFirstRenderAt === null) state.clientFirstRenderAt = performance.now();
           scrollBottom();
         }
         break;
@@ -625,7 +638,11 @@ async function sendMessage() {
         // 流式阶段是纯文本，结束后按 segments 重排（气口），并贴上情绪节拍
         // 注意：emote 是键名（字符串），emoteMeta 才是 {label, emoji}
         renderSegmentedReply(contentEl, data.segments, reply, data.emoteMeta);
-        renderMetrics(data.metrics ?? {});
+        const metrics = { ...(data.metrics ?? {}) };
+        if (state.clientSendAt !== null && state.clientFirstRenderAt !== null) {
+          metrics.clientFirstRenderMs = Math.round(state.clientFirstRenderAt - state.clientSendAt);
+        }
+        renderMetrics(metrics);
         if (state.mode === 'S') {
           // 后台 Director 在 done 之后才跑，等它一会儿再读状态
           setTimeout(refreshStatesPanel, 1200);

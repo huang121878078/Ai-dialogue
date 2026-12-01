@@ -16,6 +16,7 @@ function keywordsOf(text) {
   const words = new Set();
   for (const chunk of s.split(/\s+/)) {
     if (!chunk) continue;
+    if (chunk.length === 1) words.add(chunk);
     if (chunk.length >= 2 && chunk.length <= 4 && !STOP.has(chunk)) words.add(chunk);
     for (let i = 0; i + 2 <= chunk.length; i++) {
       const w = chunk.slice(i, i + 2);
@@ -25,12 +26,37 @@ function keywordsOf(text) {
   return words;
 }
 
-function relevance(queryWords, text) {
+/**
+ * IDF 自动降权：高频泛词（在任何话题里都容易出现）权重自然降低，
+ * 不需要人工列举任何领域词表。
+ */
+function buildIdf(queryWords, pool) {
+  const n = pool.length || 1;
+  const map = new Map();
+  for (const w of queryWords) {
+    const df = pool.reduce((count, m) => count + (keywordsOf(m.content).has(w) ? 1 : 0), 0);
+    // 平滑 IDF：出现在很多条记忆里的词权重低，冷门词权重高。无人工词表。
+    map.set(w, Math.log(1 + (n + 1) / (df + 0.5)));
+  }
+  return map;
+}
+
+function relevance(queryWords, text, idf) {
   const target = keywordsOf(text);
-  if (!queryWords.size || !target.size) return 0;
-  let hit = 0;
-  for (const w of queryWords) if (target.has(w)) hit += 1;
-  return hit / Math.min(queryWords.size, target.size);
+  let strongest = 0;
+  let hits = 0;
+  for (const w of queryWords) {
+    const matched = target.has(w) || (w.length === 2 && text.includes(w)) || (w.length === 1 && text.includes(w));
+    if (!matched) continue;
+    hits += 1;
+    if (w.length >= 2) {
+      const weight = idf.get(w) ?? 1;
+      strongest = Math.max(strongest, Math.min(0.55, 0.1 + weight * 0.2));
+    }
+  }
+  if (hits === 0) return 0;
+  if (strongest === 0) return 0.25; // 仅单字命中，弱证据
+  return Math.min(1, strongest + Math.min(0.2, Math.max(0, hits - 1) * 0.08));
 }
 
 /**
@@ -82,7 +108,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
   }
 
   /** 检索：静态记忆 + 异步沉淀候选，按关键词相关性取 top N */
-  function search(query, { userId = 'default', limit = 3, minScore = 0.12 } = {}) {
+  function search(query, { userId = 'default', limit = 3, minScore = 0.2 } = {}) {
     const qWords = keywordsOf(query);
     if (!qWords.size) return [];
     const persisted = loadAll().filter((r) => r.userId === userId && r.kind !== 'retracted');
@@ -90,9 +116,15 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
       ...staticMemories.map((m) => ({ content: m.content ?? m.value, status: m.status ?? 'confirmed', source: 'static' })),
       ...persisted.map((m) => ({ content: m.content, status: m.status, source: m.kind, turnId: m.turnId })),
     ];
+    const idf = buildIdf(qWords, pool);
     return pool
-      .map((m) => ({ ...m, _score: relevance(qWords, m.content) }))
-      .filter((m) => m._score >= minScore && m.status !== 'expired' && m.status !== 'retracted' && m.status !== 'disputed')
+      .map((m) => {
+        let score = relevance(qWords, m.content, idf);
+        // 推断类记忆只作弱证据，不能和普通事实同等进入 Prompt
+        if (m.status === 'inferred' || /^推测/.test(m.content)) score *= 0.4;
+        return { ...m, _score: Math.round(score * 1000) / 1000 };
+      })
+      .filter((m) => m._score >= minScore && !['expired', 'retracted', 'disputed', 'inferred'].includes(m.status))
       .sort((a, b) => b._score - a._score)
       .slice(0, limit)
       .map((m) => ({ ...m, _score: Math.round(m._score * 100) / 100 }));

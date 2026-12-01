@@ -103,8 +103,14 @@ try {
       reply: result.reply,
       segments: result.segments,
       emote: result.emote,
-      snapshot: { ...result.snapshot, activeStates: stateManager.getStates('review_user').length },
+      snapshot: {
+        ...result.snapshot,
+        activeStates: result.stateSelection.selected.length,
+        totalActiveStates: result.allActiveStates.length,
+      },
       activeStates: stateManager.getStates('review_user'),
+      statesInjected: result.stateSelection.selected,
+      stateSelection: result.stateSelection,
       memoriesInjected: result.memories,
       characterContext: {
         text: result.characterContext.text,
@@ -122,7 +128,7 @@ try {
     console.log(`用户：${message}`);
     console.log(`小满：${result.reply}`);
     console.log(
-      `［TTFT ${result.metrics.modelTTFTMs}ms · 活跃状态 ${record.activeStates.length} · ` +
+      `［TTFT ${result.metrics.modelTTFTMs}ms · 注入状态 ${record.statesInjected.length}/${record.activeStates.length} · ` +
       `记忆 ${result.memories.length} · 角色认知 ${JSON.stringify(result.characterContext.counts)} · ` +
       `Director ${directorResult ? `${directorResult.latencyMs}ms / ${directorResult.commit.applied.length} 条状态` : '无结果'}］\n`
     );

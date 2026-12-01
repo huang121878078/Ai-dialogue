@@ -9,6 +9,7 @@
 
 import { assembleContext } from './context-assembler.js';
 import { buildCharacterContext } from './character-context.js';
+import { selectRelevantStates } from './state-relevance.js';
 import { createControlStripper, parseReplyControl, splitSegments, EMOTES } from './reply-format.js';
 import { TEMPERATURES, estimateCostCNY } from './model-client.js';
 import { SessionLogger } from './logger.js';
@@ -84,7 +85,10 @@ export async function runRealtimeTurn({
   try {
     // ---- 1. 上下文快照（无 LLM、无远程依赖） ----
     metrics.contextLoadStartAt = Date.now();
-    const states = stateManager?.getStates(userId) ?? [];
+    // 完整状态仍在 StateManager；只把与当前话题相关的少量状态交给 Generator
+    const allActiveStates = stateManager?.getStates(userId) ?? [];
+    const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
+    const states = stateSelection.selected;
     const stateVersion = stateManager?.getVersion(userId) ?? 0;
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
     const memories = memoryStore?.search(message, { userId, limit: 3 }) ?? [];
@@ -108,7 +112,13 @@ export async function runRealtimeTurn({
 
     emit('message_start', {
       turnId, sequence, sessionId,
-      snapshot: { ...snapshot, activeStates: states.length, characterContext: characterContext.counts },
+      snapshot: {
+        ...snapshot,
+        activeStates: states.length,
+        totalActiveStates: allActiveStates.length,
+        stateSelectionReason: stateSelection.reason,
+        characterContext: characterContext.counts,
+      },
     });
 
     // ---- 2. 唯一一次模型调用：流式，收到有效文本立即推送 ----
@@ -191,6 +201,8 @@ export async function runRealtimeTurn({
       emote,
       snapshot,
       activeStates: states,
+      allActiveStates,
+      stateSelection,
       memories,
       characterContext: { text: characterContext.text, counts: characterContext.counts, version: characterContext.version, details: characterContext.details },
       // 完整 Generator Prompt（评审要求：能看到模型实际收到了什么）
@@ -202,7 +214,8 @@ export async function runRealtimeTurn({
 
     return {
       reply: parsed.text, segments, emote, brief: null, validation: null,
-      metrics, snapshot, memories, characterContext, generatorMessages: messages, loggerFile: logger.filePath,
+      metrics, snapshot, memories, characterContext, generatorMessages: messages,
+      stateSelection, allActiveStates, loggerFile: logger.filePath,
     };
   } catch (err) {
     metrics.totalLatencyMs = Date.now() - gatewayReceivedAt;

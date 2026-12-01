@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildCharacterContext } from '../src/character-context.js';
+import { toConversationView } from '../src/learning/store.js';
 
 const data = {
   persona: {
@@ -69,6 +70,65 @@ test('身份规则以 persona.identity 为准，旧 character_core 的冲突描�
 test('seed 兴趣不会被当成已形成兴趣拿去展示', () => {
   const ctx = buildCharacterContext({ data, message: '咖啡怎么冲？' });
   assert.ok(!ctx.details.interests.some((i) => i.topic === '咖啡' && i.status === 'seed'));
+});
+
+test('真实 toConversationView 数据形态：字符串 currentInterests 不会被展开成字符对象', () => {
+  const learningState = {
+    version: 9,
+    interests: [
+      { topic: '科幻文学', status: 'established' },
+      { topic: '天文学', status: 'emerging' },
+    ],
+    current_focus: [],
+  };
+  const view = toConversationView(learningState, { beliefs: [] }, { items: [] });
+  assert.deepEqual(view.currentInterests, ['科幻文学', '天文学']);
+  const ctx = buildCharacterContext({ data: { ...data, characterState: view }, message: '科幻电影怎么样？' });
+  assert.ok(!ctx.text.includes('{"0":'), `字符串被展开了：${ctx.text}`);
+  assert.ok(ctx.text.includes('你已形成的兴趣（只在相关时自然带出）：科幻文学、天文学'));
+  // currentInterests 已经作为兴趣注入，不能再重复当作「正在关注」
+  assert.ok(!ctx.text.includes('你正在关注：'));
+});
+
+test('current_focus 为字符串时正常输出，不再把每个汉字变成对象属性', () => {
+  const ctx = buildCharacterContext({
+    data: { ...data, characterState: { ...data.characterState, current_focus: ['时间哲学'] } },
+    message: '时间哲学',
+  });
+  assert.ok(ctx.text.includes('你正在关注：时间哲学'));
+  assert.ok(!ctx.text.includes('{"0":'));
+});
+
+test('角色当前活动作为事实注入：问「最近在读什么」有真实依据，不相关话题不注入', () => {
+  const persona = {
+    ...data.persona,
+    characterState: {
+      version: 2,
+      currentActivities: [{
+        type: 'reading', description: '正在重读特德·姜的《你一生的故事》',
+        status: 'active', source: 'character_state', updatedAt: '2026-12-01',
+      }],
+    },
+  };
+  const asked = buildCharacterContext({ data: { ...data, persona }, message: '你最近在读什么书？' });
+  assert.equal(asked.counts.activities, 1);
+  assert.ok(asked.text.includes('正在重读特德·姜的《你一生的故事》'));
+  assert.ok(asked.text.includes('更新于 2026-12-01'));
+
+  const unrelated = buildCharacterContext({ data: { ...data, persona }, message: '股票今天跌了' });
+  assert.equal(unrelated.counts.activities, 0);
+  assert.ok(!unrelated.text.includes('正在重读'));
+});
+
+test('已结束的活动（status=expired）不作为当前事实注入', () => {
+  const persona = {
+    ...data.persona,
+    characterState: {
+      currentActivities: [{ description: '曾经读过某本书', status: 'expired', source: 'character_state' }],
+    },
+  };
+  const ctx = buildCharacterContext({ data: { ...data, persona }, message: '你最近在读什么书？' });
+  assert.equal(ctx.counts.activities, 0);
 });
 
 test('角色知识只取 active 且非 inferred，数量受 limit 控制', () => {
