@@ -110,3 +110,78 @@ test('变化中的用户认知不污染固定前缀，并进入动态上下文',
   assert.ok(dynamic.includes('用户正在准备一个新的陪伴产品项目'));
   assert.ok(!first.messages[0].content.includes('阿哲'));
 });
+
+
+test('兼容真实画像字段，并且只注入当前话题相关的兴趣与事实', () => {
+  const profile = {
+    nickname: '阿哲',
+    interests: [
+      { topic: '音乐', detail: '喜欢万能青年旅店' },
+      { topic: '游戏', detail: '玩塞尔达传说' },
+    ],
+    communicationPreferences: {
+      likes: ['直接交流', '聊具体的事'],
+      dislikes: ['机械化安慰'],
+    },
+    basicFacts: [
+      '独居，养了一只猫叫芝麻',
+      '互联网行业，工作日常加班',
+    ],
+  };
+
+  const petContext = assembleContext({
+    data: { ...data, userProfile: profile },
+    message: '今晚带芝麻去医院',
+    now,
+  }).messages[1].content;
+  assert.ok(petContext.includes('阿哲'));
+  assert.ok(petContext.includes('芝麻'));
+  assert.ok(petContext.includes('直接交流'));
+  assert.ok(!petContext.includes('万能青年旅店'));
+  assert.ok(!petContext.includes('塞尔达传说'));
+  assert.ok(!petContext.includes('工作日常加班'));
+
+  const stockContext = assembleContext({
+    data: { ...data, userProfile: profile },
+    message: '今天股票跌得有点厉害',
+    now,
+  }).messages[1].content;
+  assert.ok(!stockContext.includes('芝麻'));
+  assert.ok(!stockContext.includes('万能青年旅店'));
+  assert.ok(stockContext.includes('机械化安慰'));
+});
+
+test('即时情绪超过有效期后不再注入，但仍有效的趋势可以保留', () => {
+  const emotion = {
+    recentEmotion: '疲惫',
+    trend: '近期工作压力持续偏高',
+    valence: 'negative',
+    intensity: 3,
+    confidence: 0.9,
+    recentEmotionAt: '2026-11-25T10:00:00.000Z',
+    trendUpdatedAt: '2026-11-20T10:00:00.000Z',
+  };
+  const { messages } = assembleContext({
+    data: { ...data, emotion },
+    message: '我们聊聊电影吧',
+    now: new Date('2026-12-01T12:00:00+08:00'),
+  });
+  const dynamic = messages[1].content;
+  assert.ok(!dynamic.includes('"recentEmotion": "疲惫"'));
+  assert.ok(dynamic.includes('近期工作压力持续偏高'));
+  assert.ok(!dynamic.includes('"intensity": 3'));
+});
+
+test('动态上下文区块使用真实换行，摘要位于历史之前且当前消息在末尾', () => {
+  const { messages } = assembleContext({
+    data: { ...data, summary: '用户计划周末带芝麻去体检' },
+    message: '先聊聊周末安排',
+    history,
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('\\n\\n## 用户最新消息') === false);
+  assert.ok(dynamic.includes('\n\n## 用户最新消息'));
+  assert.ok(dynamic.indexOf('## 跨轮对话摘要') < dynamic.indexOf('## 近期对话'));
+  assert.ok(dynamic.trimEnd().endsWith('先聊聊周末安排'));
+});
