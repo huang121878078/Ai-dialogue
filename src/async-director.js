@@ -74,10 +74,14 @@ const STATE_CHANGE_SCHEMA = {
       properties: {
         recentEmotion: { type: ['string', 'null'] },
         trend: { type: ['string', 'null'] },
+        valence: { type: ['string', 'null'], enum: ['positive', 'neutral', 'negative', 'mixed', null] },
+        intensity: { type: ['number', 'null'] },
+        cause: { type: ['string', 'null'] },
+        expressionType: { type: 'string', enum: ['explicit', 'implicit', 'mixed', 'uncertain'] },
         confidence: { type: 'number' },
         evidence: { type: 'string' },
       },
-      required: ['recentEmotion', 'trend', 'confidence', 'evidence'],
+      required: ['recentEmotion', 'trend', 'valence', 'intensity', 'cause', 'expressionType', 'confidence', 'evidence'],
       additionalProperties: false,
     },
     relationshipUpdate: {
@@ -119,6 +123,32 @@ function extractJson(text) {
   }
 }
 
+/** 规范化证据文本：允许 Director 添加「用户明确表示：」等说明前缀，但核心引文必须来自用户原话。 */
+function normalizeEvidenceText(value) {
+  return String(value ?? '')
+    .replace(/^(?:用户)?(?:明确)?(?:表示|说|提到|自述|说过)\s*[:：]?\s*/u, '')
+    .replace(/[\s，。！？；：、“”"'‘’（）()【】,.!?;:]/gu, '')
+    .toLowerCase();
+}
+
+function hasEvidenceText(value) {
+  return typeof value === 'string' && value.trim().length >= 2;
+}
+
+function evidenceMatchesUser(event, evidence) {
+  if (!hasEvidenceText(evidence)) return false;
+  const quote = normalizeEvidenceText(evidence);
+  if (!quote || quote.length < 2) return false;
+  const sources = [
+    event.message,
+    ...(Array.isArray(event.recentUserMessages) ? event.recentUserMessages : []),
+  ];
+  return sources.some((source) => {
+    const normalized = normalizeEvidenceText(source);
+    return normalized.includes(quote);
+  });
+}
+
 /**
  * @param {{ client: object, stateManager: object, memoryStore?: object, emit?: Function,
  *          logDir?: string, onUpdate?: Function }} options
@@ -149,7 +179,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
   async function applyUserUpdates(event, parsed) {
     if (!userStore) return { profile: [], emotion: null, relationship: null };
     const MIN = 0.7;
-    const evidenceOk = (s) => typeof s === 'string' && s.trim().length > 0;
+    const evidenceOk = (s) => evidenceMatchesUser(event, s);
     const result = { profile: [], emotion: null, relationship: null };
 
     const allowedFields = new Set(['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference']);
@@ -171,28 +201,64 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
     }
 
     const emo = parsed.emotionUpdate;
-    if (emo && evidenceOk(emo.evidence) && Number(emo.confidence) >= MIN &&
-        (typeof emo.recentEmotion === 'string' || typeof emo.trend === 'string') &&
-        typeof userStore.setEmotion === 'function') {
-      const current = typeof userStore.getEmotion === 'function' ? await userStore.getEmotion(event.userId) : {};
-      const next = {
-        ...current,
-        // null 表示本轮没有新证据，不代表情绪已清空；避免一次不完整输出抹掉已有趋势。
-        recentEmotion: typeof emo.recentEmotion === 'string' && emo.recentEmotion.trim()
-          ? emo.recentEmotion.trim() : current.recentEmotion ?? null,
-        trend: typeof emo.trend === 'string' && emo.trend.trim()
-          ? emo.trend.trim() : current.trend ?? null,
-        confidence: Number(emo.confidence),
-        evidence: emo.evidence.trim(),
-        sourceTurnId: event.turnId,
-        updatedAt: new Date().toISOString(),
-      };
-      await userStore.setEmotion(event.userId, next);
-      result.emotion = { recentEmotion: next.recentEmotion, trend: next.trend };
+    if (emo && evidenceOk(emo.evidence) && Number.isFinite(Number(emo.confidence))) {
+      const expressionType = ['explicit', 'implicit', 'mixed', 'uncertain'].includes(emo.expressionType)
+        ? emo.expressionType : 'explicit';
+      const confidence = Number(emo.confidence);
+      const minEmotionConfidence = expressionType === 'implicit' || expressionType === 'uncertain' ? 0.8 : 0.68;
+      const hasRecentEmotion = typeof emo.recentEmotion === 'string' && emo.recentEmotion.trim().length > 0;
+      const hasTrendCandidate = typeof emo.trend === 'string' && emo.trend.trim().length > 0;
+      // 情绪趋势至少需要多条用户原话作依据；单轮情绪不能直接升级成「近期趋势」。
+      const enoughHistoryForTrend = Array.isArray(event.recentUserMessages) && event.recentUserMessages.length >= 2;
+      const canUpdateTrend = hasTrendCandidate && enoughHistoryForTrend && confidence >= 0.8;
+
+      if (confidence >= minEmotionConfidence && (hasRecentEmotion || canUpdateTrend) &&
+          typeof userStore.setEmotion === 'function') {
+        const current = typeof userStore.getEmotion === 'function'
+          ? await userStore.getEmotion(event.userId) : {};
+        const currentSequence = Number(current?.sequence ?? -1);
+        const incomingSequence = Number(event.sequence ?? -1);
+        // 多 worker / 任务恢复时，旧轮次不能覆盖较新的情绪状态。
+        if (incomingSequence >= 0 && currentSequence > incomingSequence) {
+          result.emotion = { skipped: 'stale_sequence' };
+        } else {
+          const now = new Date().toISOString();
+          const valenceValues = new Set(['positive', 'neutral', 'negative', 'mixed']);
+          const intensityValue = Number(emo.intensity);
+          const validIntensity = Number.isFinite(intensityValue) && intensityValue >= 0 && intensityValue <= 5
+            ? Math.round(intensityValue * 10) / 10 : null;
+          const next = {
+            ...current,
+            recentEmotion: hasRecentEmotion ? emo.recentEmotion.trim() : current.recentEmotion ?? null,
+            trend: canUpdateTrend ? emo.trend.trim() : current.trend ?? null,
+            valence: hasRecentEmotion
+              ? (valenceValues.has(emo.valence) ? emo.valence : null)
+              : current.valence ?? null,
+            intensity: hasRecentEmotion ? validIntensity : current.intensity ?? null,
+            cause: hasRecentEmotion && typeof emo.cause === 'string' && emo.cause.trim()
+              ? emo.cause.trim() : hasRecentEmotion ? null : current.cause ?? null,
+            expressionType: hasRecentEmotion ? expressionType : current.expressionType ?? null,
+            confidence,
+            evidence: emo.evidence.trim(),
+            sourceTurnId: event.turnId,
+            sequence: incomingSequence >= 0 ? incomingSequence : currentSequence,
+            recentEmotionAt: hasRecentEmotion ? now : current.recentEmotionAt ?? null,
+            trendUpdatedAt: canUpdateTrend ? now : current.trendUpdatedAt ?? null,
+            updatedAt: now,
+          };
+          await userStore.setEmotion(event.userId, next);
+          result.emotion = {
+            recentEmotion: next.recentEmotion,
+            trend: next.trend,
+            valence: next.valence,
+            intensity: next.intensity,
+          };
+        }
+      }
     }
 
     const rel = parsed.relationshipUpdate;
-    if (rel && evidenceOk(rel.evidence) && Number.isFinite(Number(rel.familiarity)) &&
+    if (rel && hasEvidenceText(rel.evidence) && Number.isFinite(Number(rel.familiarity)) &&
         Number(rel.familiarity) >= 0 && Number(rel.familiarity) <= 1 &&
         typeof userStore.setRelationship === 'function') {
       const current = typeof userStore.getRelationship === 'function' ? await userStore.getRelationship(event.userId) : {};
@@ -228,8 +294,11 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
       `当前用户认知基线（只有证据充分才更新，没变化就留空/null）：`,
       JSON.stringify(event.userContext ?? {}, null, 2),
       '',
+      '近期用户原话（从旧到新；仅用于判断跨轮趋势和事实证据）：',
+      JSON.stringify(Array.isArray(event.recentUserMessages) ? event.recentUserMessages : [], null, 2),
+      '',
       `用户本轮消息：${event.message}`,
-      `AI 本轮回复：${event.reply}`,
+      `AI 本轮回复（只用于理解对话，不得作为用户事实或情绪证据）：${event.reply}`,
     ].join('\n');
 
     const res = await client.chatCompletion({
@@ -248,6 +317,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
     const candidates = parsed.stateChanges
       .filter((c) => c && typeof c === 'object')
       .filter((c) => c.operation && c.category && c.key && c.value)
+      .filter((c) => evidenceMatchesUser(event, c.evidence))
       .map((c) => ({
         ...c,
         sourceTurnId: event.turnId,
@@ -266,12 +336,15 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
     });
 
     // S2：memoryCandidates / summaryUpdate 不再只是返回值，落盘供下一轮检索
+    const verifiedMemoryCandidates = (Array.isArray(parsed.memoryCandidates) ? parsed.memoryCandidates : [])
+      .filter((candidate) => candidate && typeof candidate === 'object')
+      .filter((candidate) => evidenceMatchesUser(event, candidate.evidence));
     const memoryWrite = memoryStore
       ? await memoryStore.add({
           userId: event.userId,
           eventId: event.eventId ?? `${event.sessionId}:${event.turnId}`,
           turnId: event.turnId,
-          candidates: parsed.memoryCandidates ?? [],
+          candidates: verifiedMemoryCandidates,
           summaryUpdate: parsed.summaryUpdate ?? null,
         })
       : { added: 0, skipped: 'no_store' };
@@ -283,7 +356,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
       sequence: event.sequence,
       commit,
       summaryUpdate: parsed.summaryUpdate ?? null,
-      memoryCandidates: parsed.memoryCandidates ?? [],
+      memoryCandidates: verifiedMemoryCandidates,
       memoryWrite,
       userUpdates,
       latencyMs: Date.now() - startedAt,
