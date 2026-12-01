@@ -313,7 +313,7 @@ test('接口适配器可直接传给 runRealtimeTurn', async () => {
     { operation: 'create', category: 'profile', key: 'city', value: '用户在杭州', confidence: 0.9 },
   ] });
   assert.ok((await sm.getStates('u'))[0].value.includes('杭州'));
-  await ms.add({ userId: 'u', eventId: 'e2', turnId: 't2', candidates: [{ content: '用户喜欢科幻小说' }] });
+  await ms.add({ userId: 'u', eventId: 'e2', turnId: 't2', candidates: [{ content: '用户喜欢科幻小说', confidence: 0.96, evidence: '我喜欢科幻小说' }] });
   const found = await ms.search('科幻小说', { userId: 'u' });
   assert.ok(found.length > 0);
 });
