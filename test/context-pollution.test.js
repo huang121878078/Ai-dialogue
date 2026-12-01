@@ -119,6 +119,30 @@ test('用户重新自述该状况时，状态与历史都能恢复', async () =>
   assert.ok(/身体/.test(s.history), `历史区应恢复：${s.history}`);
 });
 
+test('异步存储：Redis 式 Promise 状态与记忆必须真正进入 Prompt', async () => {
+  const client = makeClient();
+  const state = {
+    stateId: 'profile:city', category: 'profile', key: 'city',
+    value: '用户住在杭州', status: 'active', confidence: 0.9, updatedAt: new Date().toISOString(),
+  };
+  const asyncStateManager = {
+    getStates: async () => [state],
+    getVersion: async () => 3,
+    apply: async () => ({ applied: [] }),
+  };
+  const asyncMemoryStore = {
+    search: async () => [{ content: '用户提过西湖', status: 'confirmed', source: 'static' }],
+    add: async () => ({ added: 0 }),
+  };
+  await runRealtimeTurn({
+    client, data, message: '我住在杭州，杭州有什么好玩的', history: [], userId: 'u',
+    sessionId: 'async', stateManager: asyncStateManager, memoryStore: asyncMemoryStore, logDir: DIR,
+  });
+  const prompt = client.calls[0][1].content;
+  assert.ok(prompt.includes('用户住在杭州'), `状态未进入 Prompt：${prompt}`);
+  assert.ok(prompt.includes('用户提过西湖'), `记忆未进入 Prompt：${prompt}`);
+});
+
 test('主体隔离：用户问角色自身时不注入用户记忆', async () => {
   const memoryStore = createEpisodicMemory({
     filePath: path.join(DIR, 'm3.jsonl'),

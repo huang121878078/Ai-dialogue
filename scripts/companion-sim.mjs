@@ -147,7 +147,7 @@ for (let i = 0; i < PLAN.length; i++) {
     break;
   }
   if (redisRuntime) {
-    await redisRuntime.appendMessage(sessionId, { role: 'user', content: message, userId });
+    await redisRuntime.appendMessage(userId, sessionId, { role: 'user', content: message, userId });
   }
 
   let result;
@@ -164,7 +164,7 @@ for (let i = 0; i < PLAN.length; i++) {
   }
 
   if (redisRuntime) {
-    await redisRuntime.appendMessage(sessionId, { role: 'assistant', content: result.reply, userId, sequence: i + 1 });
+    await redisRuntime.appendMessage(userId, sessionId, { role: 'assistant', content: result.reply, userId, sequence: i + 1 });
   }
   records.push({
     turn: i + 1, day: dayOf(now), stage, message, reply: result.reply,

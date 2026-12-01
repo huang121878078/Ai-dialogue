@@ -78,21 +78,35 @@ function assertApiKey() {
   }
 }
 
-/** 静态数据在启动时一次性加载（不接数据库，纯静态 JSON） */
-async function loadStaticData() {
+/**
+ * 静态数据加载。
+ * Redis 真实模式下不加载任何「用户侧」实验数据（画像/记忆/情绪/关系）——
+ * 它们必须来自 Redis 中真实互动沉淀；角色侧静态 JSON 与实验模式保持一致。
+ */
+const EMPTY_USER_DATA = Object.freeze({
+  userProfile: { nickname: null, interests: [], note: '新用户，资料尚未建立' },
+  memories: [],
+  emotion: {},
+  relationship: { stage: 'new_acquaintance', familiarity: 0 },
+});
+
+async function loadStaticData({ includeUserData = true } = {}) {
   const readJson = async (name) =>
     JSON.parse(await readFile(path.join(DATA_DIR, name), 'utf-8'));
-  const [persona, userProfile, memoriesRaw, emotion, relationship, characterCore, characterState] =
-    await Promise.all([
-      readJson('persona.json'),
-      readJson('user_profile.json'),
-      readJson('memories.json'),
-      readJson('emotion.json'),
-      readJson('relationship.json'),
-      // 角色自身认知数据（Character Cognition）：stable = 价值观/偏好，dynamic = 当前关注/观点/待续话题
-      readJson('character_core.json'),
-      readJson('character_state.json'),
-    ]);
+  const [persona, core, characterState] = await Promise.all([
+    readJson('persona.json'),
+    readJson('character_core.json'),
+    readJson('character_state.json'),
+  ]);
+  const userData = includeUserData
+    ? {
+        userProfile: await readJson('user_profile.json'),
+        memories: (await readJson('memories.json')).memories,
+        emotion: await readJson('emotion.json'),
+        relationship: await readJson('relationship.json'),
+      }
+    : EMPTY_USER_DATA;
+  const characterCore = core;
 
   // 角色动态状态来源（E 模式用）：
   //  static（默认）：data/character_state.json —— 手写基线，便于对照组实验
@@ -134,10 +148,7 @@ async function loadStaticData() {
 
   return {
     persona,
-    userProfile,
-    memories: memoriesRaw.memories,
-    emotion,
-    relationship,
+    ...userData,
     characterCore,
     characterState: effectiveCharacterState,
     // S 模式 CharacterContextAssembler 用：角色观点 / 角色知识（只暴露已提交内容）
@@ -253,20 +264,43 @@ async function handleChat(req, res, client, data) {
   }
 
   // Redis 真实模式：用户/会话/历史/序号全部来自 Redis，不信任前端传来的 history
+  let requestData = data;
   if (PERSISTENCE === 'redis') {
-    if (!globalRuntime) {
-      sendJson(res, 503, { error: 'Redis 运行时未初始化' });
+    try {
+      if (!globalRuntime) {
+        sendJson(res, 503, { error: 'Redis 运行时未初始化' });
+        return;
+      }
+      await globalRuntime.initializeUser(realUserId);
+      if (!realSessionId) realSessionId = await globalRuntime.createSession(realUserId);
+      else await globalRuntime.createSession(realUserId, realSessionId);
+
+      // 先读历史，再落当前消息——否则本轮用户消息会同时出现在「近期对话」和「最新消息」
+      const stored = await globalRuntime.getMessages(realUserId, realSessionId, 40);
+      effectiveHistory = stored.length ? stored : effectiveHistory;
+      await globalRuntime.appendMessage(realUserId, realSessionId, {
+        role: 'user', content: message.trim(), userId: realUserId,
+      });
+      persistedSequence = await globalRuntime.nextSequence(realUserId);
+
+      // 用户侧数据全部来自 Redis；角色侧仍用静态 JSON（角色不是用户）
+      const [profile, emotion, relationship, summary] = await Promise.all([
+        globalRuntime.getProfile(realUserId),
+        globalRuntime.getEmotion(realUserId),
+        globalRuntime.getRelationship(realUserId),
+        globalRuntime.getSummary(realUserId),
+      ]);
+      requestData = {
+        ...data,
+        userProfile: { ...profile, emotion, relationship, summary },
+        emotion,
+        relationship,
+        memories: [],
+      };
+    } catch (err) {
+      sendJson(res, /归属校验/.test(err?.message ?? '') ? 403 : 500, { error: err?.message ?? String(err) });
       return;
     }
-    await globalRuntime.initializeUser(realUserId);
-    if (!realSessionId) realSessionId = await globalRuntime.createSession(realUserId);
-    else await globalRuntime.createSession(realUserId, realSessionId);
-    await globalRuntime.appendMessage(realSessionId, {
-      role: 'user', content: message.trim(), userId: realUserId,
-    });
-    const stored = await globalRuntime.getMessages(realSessionId, 40);
-    effectiveHistory = stored.length ? stored : effectiveHistory;
-    persistedSequence = await globalRuntime.nextSequence(realUserId);
   }
 
   // SSE 响应头
@@ -299,7 +333,7 @@ async function handleChat(req, res, client, data) {
   try {
     const turnResult = await runTurn({
       client,
-      data,
+      data: requestData,
       message: message.trim(),
       history: effectiveHistory,
       mode,
@@ -330,7 +364,7 @@ async function handleChat(req, res, client, data) {
     });
 
     if (PERSISTENCE === 'redis' && turnResult?.reply) {
-      await globalRuntime.appendMessage(realSessionId, {
+      await globalRuntime.appendMessage(realUserId, realSessionId, {
         role: 'assistant', content: turnResult.reply, userId: realUserId,
         sequence: persistedSequence,
       });
@@ -349,7 +383,7 @@ async function handleChat(req, res, client, data) {
 /** 主入口：启动服务 */
 async function main() {
   assertApiKey();
-  const data = await loadStaticData();
+  const data = await loadStaticData({ includeUserData: PERSISTENCE !== 'redis' });
   const client = createModelClient({ apiKey: process.env.DEEPSEEK_API_KEY });
 
   if (PERSISTENCE === 'redis') {
@@ -360,7 +394,8 @@ async function main() {
     }
     globalRuntime = await createRedisRuntime({
       url: process.env.REDIS_URL.trim(),
-      staticMemories: data.memories ?? [],
+      // 真实模式不注入实验用户的静态记忆；用户记忆只来自 Redis 中真实互动沉淀
+      staticMemories: [],
     });
     globalStateManager = createRedisStateManager(globalRuntime);
     globalMemoryStore = createRedisMemoryStore(globalRuntime);
@@ -494,12 +529,19 @@ async function main() {
         return;
       }
       const url = new URL(req.url ?? '/', 'http://localhost');
+      const targetUserId = url.searchParams.get('userId') ?? 'default';
       const sessionId = url.searchParams.get('sessionId') ?? '';
       const limit = Number(url.searchParams.get('limit') ?? 40);
-      sendJson(res, 200, {
-        sessionId,
-        messages: sessionId ? await globalRuntime.getMessages(sessionId, limit) : [],
-      });
+      if (!sessionId) {
+        sendJson(res, 400, { error: 'sessionId 必填' });
+        return;
+      }
+      try {
+        const messages = await globalRuntime.getMessages(targetUserId, sessionId, limit);
+        sendJson(res, 200, { userId: targetUserId, sessionId, messages });
+      } catch (err) {
+        sendJson(res, /归属校验|不存在/.test(err?.message ?? '') ? 403 : 500, { error: err?.message ?? String(err) });
+      }
       return;
     }
 

@@ -173,8 +173,11 @@ npm run review:context  # 16 轮上下文专项评测（真实 API）
 
 - **Redis 是唯一用户运行时存储**：`user:{id}:profile / states / memories / summary / relationship / sessions / events`、序列 `INCR`、`session:{id}:messages`、角色 `character:{id}:state`，全部按 userId 隔离。状态提交用 WATCH/MULTI 防并发覆盖；记忆按 eventId 幂等；Assistant 回复落会话消息，关闭页面后可从 `/api/history` 继续。
 - **真实模型**：Generator 每轮真实流式调用，Director 每轮结束后真实分析，结果写入 Redis；失败只记日志，不用固定答案/默认情绪兜底。
-- **可靠异步**：Director 任务写 Redis Stream（`XADD`），worker `XREADGROUP` 消费、成功才 `XACK`，失败留在 PEL；源码与本地版共用状态校验逻辑（`applyStateCandidates`）。
+- **可靠异步**：Director 任务写 Redis Stream（`XADD`），worker `XREADGROUP` 消费、成功才 `XACK`；启动时与每 15 秒用 `XAUTOCLAIM` 回收 PEL 超时任务，超过 3 次进死信 Stream；源码与本地版共用状态校验逻辑（`applyStateCandidates`）。多 Worker 部署时同一用户的 Director 顺序仍需按 userId 分区（当前单 consumer 顺序消费）。
+- **全链路异步**：实时链路与 Director 对 Redis 的 `getStates / getVersion / search / apply / add` 全部 `await`；本地同步 Mock 仍可复用。
+- **用户数据隔离**：Redis 模式不加载 `user_profile.json / memories.json / emotion.json / relationship.json`；画像、记忆、情绪、关系、摘要都从 Redis 读取，静态 JSON 只用于角色人格与角色知识。会话必须 `userId + sessionId` 共同定位，跨用户同名 sessionId 会被拒绝。
 - **空白用户**：`data/user_templates/blank_user.json` 只有空字段；`npm run init:user -- test_user_001` 初始化，不再使用预设「阿哲」画像。
+- **当前消息不重复**：先读历史，再落本轮用户消息；当前消息只出现在「用户最新消息」区。
 - **真实模式启动前必须配置 `REDIS_URL`**，并开启 AOF + RDB（Redis 承担持久化，不能当纯缓存）。
 
 ```bash
@@ -186,7 +189,7 @@ npm run start:redis
 
 **长期陪伴模拟器（P1）**：`npm run sim:companion`。用户由另一个真实模型扮演，私有背景不暴露给陪伴系统；陪伴侧仍走真实 Generator + Director；最后独立 Evaluator 只读评测。`SIM_RUNTIME=redis` 才是真实持久化评测；`SIM_RUNTIME=memory` 仅本地联调，不能作为结论。脚本用可控时钟模拟第 1/3/7/14/21/30 天，无需真实等待。
 
-> 本环境没有 Redis 服务，Redis 模式已用内存假 Redis 做 7 项确定性单测（隔离、幂等、乱序、记忆闭环、跨会话历史、Stream 队列），未做真实 Redis 联调。本地联调跑通 12 轮三方真实模型链路；第 31 天模型把猫名「芝麻」误当成食材，随后自行承认串线——评测器给出连续性 4/5、自然度 4/5、编造风险 2/5。
+> 本环境没有 Redis 服务，Redis 模式用内存假 Redis 做确定性单测（隔离、幂等、乱序、记忆闭环、跨会话历史、Stream 队列、PEL 恢复、异步 await），未做真实 Redis 联调/WATCH 并发/AOF 重启验证。`npm test` 202/202。本地联调跑通 12 轮三方真实模型链路；第 31 天模型把猫名「芝麻」误当成食材，随后自行承认串线——评测器给出连续性 4/5、自然度 4/5、编造风险 2/5。
 
 > 实测残留：「是 A 还是 B」式追问仍偶有出现（prompt 约束对中文高频句式效果有限）。
 

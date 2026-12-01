@@ -104,12 +104,14 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
   async function analyze(event) {
     const startedAt = Date.now();
     const system = await loadPrompt();
+    // 本地 StateManager 同步、Redis StateManager 异步；统一 await
+    const currentStates = (await stateManager.getStates(event.userId)) ?? [];
     const user = [
       `turnId: ${event.turnId}`,
       `sequence: ${event.sequence}`,
       `sessionId: ${event.sessionId}`,
       `当前活跃状态（供你判断是新增、确认还是解决）：`,
-      JSON.stringify(stateManager.getStates(event.userId), null, 2),
+      JSON.stringify(currentStates, null, 2),
       '',
       `用户本轮消息：${event.message}`,
       `AI 本轮回复：${event.reply}`,
@@ -139,7 +141,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
         importance: Math.min(1, Math.max(0, Number(c.importance) || 0.5)),
       }));
 
-    const commit = stateManager.apply({
+    const commit = await stateManager.apply({
       userId: event.userId,
       sessionId: event.sessionId,
       turnId: event.turnId,
@@ -150,7 +152,7 @@ export function createAsyncDirector({ client, stateManager, memoryStore, emit = 
 
     // S2：memoryCandidates / summaryUpdate 不再只是返回值，落盘供下一轮检索
     const memoryWrite = memoryStore
-      ? memoryStore.add({
+      ? await memoryStore.add({
           userId: event.userId,
           eventId: event.eventId ?? `${event.sessionId}:${event.turnId}`,
           turnId: event.turnId,

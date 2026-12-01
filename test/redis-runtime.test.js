@@ -5,6 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRedisRuntime, createRedisStateManager, createRedisMemoryStore, BLANK_USER_TEMPLATE } from '../src/redis-runtime.js';
+import { createAsyncDirector } from '../src/async-director.js';
 
 function makeFakeRedis() {
   const strings = new Map();
@@ -61,6 +62,19 @@ function makeFakeRedis() {
       return [[stream, batch]];
     },
     async xack() { return 1; },
+    async hincrby(k, field, by) {
+      const map = sets.get(k) ?? new Map();
+      const key = `${field}`;
+      const next = (Number(map.get(key) ?? 0) + Number(by)) || Number(by);
+      map.set(key, next);
+      sets.set(k, map);
+      return next;
+    },
+    async xautoclaim(stream, _group, _consumer, _idle, _start, _COUNT, count) {
+      // PEL 里的任务未 ACK 前应可被反复认领；这里不做游标推进
+      const a = streams.get(stream) ?? [];
+      return ['0-0', a.slice(0, Number(count ?? 10))];
+    },
     async quit() {},
   };
   return api;
@@ -136,11 +150,73 @@ test('跨会话历史：消息写入 session，重新读取可继续', async () 
   const rt = await makeRuntime();
   const s1 = await rt.createSession('u', 's1');
   assert.equal(s1, 's1');
-  await rt.appendMessage(s1, { role: 'user', content: '你好' });
-  await rt.appendMessage(s1, { role: 'assistant', content: '嗨' });
-  const messages = await rt.getMessages(s1, 10);
+  await rt.appendMessage('u', s1, { role: 'user', content: '你好' });
+  await rt.appendMessage('u', s1, { role: 'assistant', content: '嗨' });
+  const messages = await rt.getMessages('u', s1, 10);
   assert.deepEqual(messages.map((m) => m.role), ['user', 'assistant']);
   assert.ok((await rt.listSessions('u')).includes('s1'));
+});
+
+test('会话归属校验：其他用户不能创建同名会话或读取/写入历史', async () => {
+  const rt = await makeRuntime();
+  await rt.createSession('u1', 'shared');
+  await assert.rejects(() => rt.createSession('u2', 'shared'), /归属校验/);
+  await assert.rejects(() => rt.getMessages('u2', 'shared', 10), /归属校验/);
+  await assert.rejects(() => rt.appendMessage('u2', 'shared', { role: 'user', content: '入侵' }), /归属校验/);
+});
+
+test('Director PEL 恢复：超时任务被认领，超过重试上限进死信', async () => {
+  const rt = await makeRuntime();
+  await rt.enqueueDirectorTask({ userId: 'u', turnId: 't1', sequence: 1 });
+  const once = await rt.recoverDirectorTasks({ consumer: 'recover-1', minIdleMs: 0, maxAttempts: 2 });
+  assert.equal(once.length, 1);
+  assert.equal(once[0].recovered, true);
+  const twice = await rt.recoverDirectorTasks({ consumer: 'recover-2', minIdleMs: 0, maxAttempts: 2 });
+  assert.equal(twice.length, 1, '第二次仍在重试上限内');
+  const dead = await rt.recoverDirectorTasks({ consumer: 'recover-3', minIdleMs: 0, maxAttempts: 2 });
+  assert.equal(dead.length, 0, '第三次超过上限进死信，不再返回');
+});
+
+test('异步 Director：状态读取、提交与记忆写入都真正 await', async () => {
+  const asyncStateManager = {
+    getStates: async () => [{ stateId: 'x:1', value: '已有状态', status: 'active' }],
+    apply: async () => ({ applied: [{ stateId: 'x:1' }], skipped: [] }),
+  };
+  const asyncMemoryStore = {
+    add: async () => ({ added: 2, skipped: null }),
+  };
+  const client = {
+    async chatCompletion() {
+      return {
+        content: JSON.stringify({
+          stateChanges: [{ operation: 'confirm', category: 'profile', key: 'city', value: '用户在杭州', confidence: 0.9, importance: 0.7, durationType: 'long_term' }],
+          summaryUpdate: null,
+          memoryCandidates: [{ content: '用户住在杭州', reason: '用户自述' }, { content: '用户喜欢西湖', reason: '用户自述' }],
+        }),
+        promptTokens: 10, completionTokens: 10,
+      };
+    },
+  };
+  const director = createAsyncDirector({
+    client, stateManager: asyncStateManager, memoryStore: asyncMemoryStore, logDir: null,
+  });
+  const payload = await director.analyze({
+    userId: 'u', sessionId: 's', turnId: 't1', sequence: 1,
+    message: '我住在杭州', reply: '杭州挺好',
+  });
+  assert.deepEqual(payload.commit.applied, [{ stateId: 'x:1' }]);
+  assert.deepEqual(payload.memoryWrite, { added: 2, skipped: null });
+});
+
+test('空白用户不包含静态画像或实验记忆', async () => {
+  // 真实模式启动时 staticMemories 传空数组（server.js 已如此）
+  const rt = await makeRuntime([]);
+  await rt.initializeUser('fresh');
+  const profile = await rt.getProfile('fresh');
+  assert.equal(profile.nickname, null);
+  assert.deepEqual(profile.interests, []);
+  assert.deepEqual(await rt.searchMemories('fresh', '静态记忆'), []);
+  assert.deepEqual(await rt.getEmotion('fresh').then((e) => e.recentEmotion), null);
 });
 
 test('Director Stream 队列：任务入队后可被消费并 ACK', async () => {

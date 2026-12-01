@@ -30,6 +30,8 @@ export const BLANK_USER_TEMPLATE = Object.freeze({
   source: 'blank_template',
 });
 
+export const BLANK_EMOTION = Object.freeze({ recentEmotion: null, trend: null, confidence: 0 });
+
 export const BLANK_RELATIONSHIP = Object.freeze({
   stage: 'new_acquaintance',
   familiarity: 0,
@@ -69,6 +71,7 @@ export async function createRedisRuntime({
       await redis.setnx(userKey(id, 'states'), j(createEmptyStateStore()));
       await redis.setnx(userKey(id, 'summary'), j(''));
       await redis.setnx(userKey(id, 'relationship'), j({ ...BLANK_RELATIONSHIP, updatedAt: at }));
+      await redis.setnx(userKey(id, 'emotion'), j({ ...BLANK_EMOTION, updatedAt: at }));
       await redis.setnx(userKey(id, 'memories'), j([]));
       await redis.setnx(userKey(id, 'sequence'), '0');
       await redis.sadd(k('users'), id);
@@ -149,6 +152,9 @@ export async function createRedisRuntime({
         at: new Date().toISOString(), type: 'memories_committed', userId,
         eventId, turnId: input.turnId, count: rows.length,
       }));
+      // 摘要更新同时落到用户 summary（来自 Director 的真实输出，不是预设画像）
+      const summary = rows.find((r) => r.kind === 'summary_update');
+      if (summary) await setSummary(userId, summary.content);
     }
     return { added: rows.length, skipped: null };
   }
@@ -167,22 +173,44 @@ export async function createRedisRuntime({
   const setSummary = (userId, text) => redis.set(userKey(userId, 'summary'), j(String(text ?? '')));
   const getRelationship = async (userId) => parse(await redis.get(userKey(userId, 'relationship')), { ...BLANK_RELATIONSHIP });
   const setRelationship = (userId, value) => redis.set(userKey(userId, 'relationship'), j(value));
+  const getEmotion = async (userId) => parse(await redis.get(userKey(userId, 'emotion')), { ...BLANK_EMOTION });
+  const setEmotion = (userId, value) => redis.set(userKey(userId, 'emotion'), j(value));
+
+  /**
+   * 会话所有权：userId + sessionId 共同定位。
+   * 用户 B 传入用户 A 的 sessionId 时必须拒绝，不能靠 setnx 静默放行。
+   */
+  async function assertSessionOwner(userId, sessionId) {
+    const meta = parse(await redis.get(k('session', String(sessionId), 'meta')), null);
+    if (!meta) throw new Error(`会话不存在：${sessionId}`);
+    if (String(meta.userId) !== String(userId)) throw new Error('会话归属校验失败：userId 与 sessionId 不匹配');
+    return meta;
+  }
 
   async function createSession(userId, sessionId) {
     const id = String(sessionId ?? `s_${Date.now()}`);
+    const metaKey = k('session', id, 'meta');
+    const existing = parse(await redis.get(metaKey), null);
+    if (existing) {
+      if (String(existing.userId) !== String(userId)) throw new Error('会话归属校验失败：该 sessionId 属于其他用户');
+      await redis.sadd(k('user', String(userId), 'sessions'), id);
+      return id;
+    }
+    await redis.setnx(metaKey, j({ userId: String(userId), createdAt: new Date().toISOString() }));
     await redis.sadd(k('user', String(userId), 'sessions'), id);
-    await redis.setnx(k('session', id, 'meta'), j({ userId: String(userId), createdAt: new Date().toISOString() }));
     return id;
   }
 
-  async function appendMessage(sessionId, message) {
-    const row = { at: new Date().toISOString(), ...message };
+  async function appendMessage(userId, sessionId, message) {
+    await assertSessionOwner(userId, sessionId);
+    const row = { at: new Date().toISOString(), userId: String(userId), ...message };
     await redis.rpush(k('session', String(sessionId), 'messages'), j(row));
     await redis.ltrim(k('session', String(sessionId), 'messages'), -2000, -1);
     return row;
   }
 
-  async function getMessages(sessionId, limit = 40) {
+  async function getMessages(userId, sessionId, limit = 40) {
+    await assertSessionOwner(userId, sessionId);
     const raw = await redis.lrange(k('session', String(sessionId), 'messages'), -limit, -1);
     return raw.map((line) => parse(line, null)).filter(Boolean);
   }
@@ -200,6 +228,8 @@ export async function createRedisRuntime({
    */
   const directorStream = k('director', 'stream');
   const directorGroup = k('director', 'group');
+  const directorDeadStream = k('director', 'dead');
+  const attemptsKey = k('director', 'attempts');
   async function ensureDirectorGroup() {
     try {
       await redis.xgroup('CREATE', directorStream, directorGroup, '0', 'MKSTREAM');
@@ -220,9 +250,37 @@ export async function createRedisRuntime({
     );
     if (!rows) return [];
     return rows.flatMap(([, messages]) => messages.map(([id, fields]) => ({
-      id, payload: parse(fields.payload, null),
+      id, payload: parse(fields.payload, null), attempts: Number(fields.attempts ?? 0),
     })));
   }
+
+  /**
+   * 回收 Pending（PEL）里的超时任务。服务重启后未 ACK 的 Director 任务靠这里重新处理。
+   * 超过 maxAttempts 的任务进死信 Stream，不再无限重试。
+   */
+  async function recoverDirectorTasks({
+    consumer = 'recoverer', minIdleMs = 60_000, count = 10, maxAttempts = 3, now = Date.now(),
+  } = {}) {
+    await ensureDirectorGroup();
+    const result = await redis.xautoclaim(
+      directorStream, directorGroup, consumer, minIdleMs, '0-0', 'COUNT', count
+    );
+    const entries = Array.isArray(result) ? (result[1] ?? []) : [];
+    const recovered = [];
+    for (const [id, fields] of entries) {
+      const attempts = (await redis.hincrby(attemptsKey, id, 1)) || 1;
+      const payload = parse(fields.payload, null);
+      if (attempts > maxAttempts) {
+        await redis.xadd(directorDeadStream, '*',
+          'payload', j(payload), 'attempts', String(attempts), 'failedAt', String(now));
+        await redis.xack(directorStream, directorGroup, id);
+        continue;
+      }
+      recovered.push({ id, payload, attempts, recovered: true });
+    }
+    return recovered;
+  }
+
   const ackDirectorTask = (id) => redis.xack(directorStream, directorGroup, id);
 
   async function close() {
@@ -232,10 +290,10 @@ export async function createRedisRuntime({
   return {
     redis, k, initializeUser, getProfile, patchProfile,
     getStates, getVersion, applyStates, nextSequence,
-    addMemory, searchMemories, getSummary, setSummary, getRelationship, setRelationship,
-    createSession, appendMessage, getMessages, listSessions,
+    addMemory, searchMemories, getSummary, setSummary, getRelationship, setRelationship, getEmotion, setEmotion,
+    createSession, assertSessionOwner, appendMessage, getMessages, listSessions,
     getCharacterState, setCharacterState,
-    enqueueDirectorTask, readDirectorTasks, ackDirectorTask,
+    enqueueDirectorTask, readDirectorTasks, recoverDirectorTasks, ackDirectorTask,
     close,
   };
 }

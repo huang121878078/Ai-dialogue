@@ -87,10 +87,11 @@ export async function runRealtimeTurn({
     // ---- 1. 上下文快照（无 LLM、无远程依赖） ----
     metrics.contextLoadStartAt = Date.now();
     // 完整状态仍在 StateManager；只把与当前话题相关的少量状态交给 Generator
-    const allActiveStates = stateManager?.getStates(userId) ?? [];
+    // 本地实现是同步的，Redis 实现是异步的——统一 await，两种实现都支持。
+    const allActiveStates = (await stateManager?.getStates(userId)) ?? [];
     const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
     const states = stateSelection.selected;
-    const stateVersion = stateManager?.getVersion(userId) ?? 0;
+    const stateVersion = (await stateManager?.getVersion(userId)) ?? 0;
     // 完整历史始终保留在存储层；本轮只带与当前话题相关的片段
     const historySelection = selectRelevantHistory({ history, message });
     const effectiveHistory = historySelection.selected;
@@ -100,7 +101,7 @@ export async function runRealtimeTurn({
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
     const memories = asksAboutCharacter
       ? []
-      : memoryStore?.search(message, { userId, limit: 3 }) ?? [];
+      : (await memoryStore?.search(message, { userId, limit: 3 })) ?? [];
     // 角色认知：与用户认知分开检索，稳定层固定、兴趣/观点/知识按话题选择
     const characterContext = buildCharacterContext({ data, message });
     const { messages, snapshot } = assembleContext({
