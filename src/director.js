@@ -20,6 +20,21 @@ const CHARACTER_END = '<!-- CHARACTER:END -->';
 const D_MODE_BAN =
   '\n\n## D 模式附加要求\n本模式你只做理解与记忆分析：不要输出 conversationStrategy 与 characterContribution 字段（策略与角色贡献由下游自行决定）。';
 
+/**
+ * R 模式附加要求：输出「极简 Brief」。
+ * 这条通道只在路由判定为 cognitive（情绪/记忆/长文）时启用，用户等待的就是这几秒，
+ * 所以砍掉生成端用不到的字段（epistemicAssessment / uncertainties / characterContribution）：
+ * 同样的理解质量，用更少的 token 表达，延迟约减半。
+ */
+const R_MODE_SUFFIX =
+  '\n\n## R 模式附加要求（极简 Brief）\n' +
+  '你只需输出这几个字段，**不要输出任何 schema 之外的字段**（特别是 epistemicAssessment、characterContribution、uncertainties）：\n' +
+  '- understanding：userIntent（≤10 字）、topic（≤10 字）、emotions（≤2 条，每条 label + confidence + evidence≤2 条）、possibleNeeds（≤2 条）\n' +
+  '- personalization.selectedMemories：≤3 条，每条 memoryId + relevance + usageSuggestion（≤20 字）\n' +
+  '- conversationStrategy：primary（≤10 字）+ memoryUsage（avoid / weave_in / reference）\n' +
+  '- safety：level + responseRequirement（≤3 条，没有就空数组）\n' +
+  '能省则省：所有描述性字符串不超过 20 字，整个 Brief 控制在 200 tokens 内。';
+
 /** 思考模式开启时附加的思考指令：约束长度（语言无法控制——实测 qwen3.7-flash 思考多为英文，模型固有行为） */
 const DIRECTOR_THINKING_DIRECTIVE =
   '\n\n## 思考模式要求\n思考过程请尽量精简（200 字以内），只写最关键的判断：用户意图与情绪、记忆取舍理由、策略选择依据。不要罗列或翻译输入内容。';
@@ -67,12 +82,14 @@ export async function buildDirectorSystemPrompt(mode) {
 
   if (mode === 'E') return full;
 
-  // C/D：移除角色主体性段
+  // C/D/R：移除角色主体性段
   let out = full;
   const withoutCharacter = cutSection(out, CHARACTER_START, CHARACTER_END);
   if (withoutCharacter !== null) out = withoutCharacter;
 
   if (mode === 'C') return out;
+  // R：保留策略段（要用），但只输出极简 Brief 字段
+  if (mode === 'R') return out + R_MODE_SUFFIX;
 
   // D：再裁掉策略段并附加禁令
   const withoutStrategy = cutSection(out, STRATEGY_START, STRATEGY_END);

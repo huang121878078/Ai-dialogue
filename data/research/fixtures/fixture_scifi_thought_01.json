@@ -1,0 +1,12 @@
+{
+  "id": "fixture_scifi_thought_01",
+  "url": "https://example.org/scifi-thought-experiment",
+  "title": "思想实验式科幻的两种写法",
+  "publisher": "示例评论（虚构）",
+  "published_at": "2026-10-21",
+  "source_type": "reputable_secondary",
+  "reliability": "high",
+  "topic": "科幻文学",
+  "subtopic": "思想实验",
+  "content": "文章指出，思想实验式科幻有两种常见写法：一种先立规则再看后果，另一种从人物困境反推规则。作者认为，后者更容易让读者代入。文中提出，好的思想实验应该只有一个核心变量。"
+}

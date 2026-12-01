@@ -1,0 +1,133 @@
+/**
+ * realtime-turn.test.js — S 模式实时主链路（mock 模型，不联网）
+ * 覆盖：每轮只一次 LLM 调用、Director 不在首字链路、流式增量与 done 顺序、
+ *      控制标记不泄漏、异步 Director 完成后才提交状态、最近对话兜底。
+ */
+import test, { beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { runRealtimeTurn, resetSequences } from '../src/realtime-turn.js';
+import { createStateManager } from '../src/state-manager.js';
+import { createAsyncDirector } from '../src/async-director.js';
+
+beforeEach(() => resetSequences());
+
+const REPLY = '嗯，我看见了，你慢慢说别着急呀';
+const LOG_DIR = mkdtempSync(path.join(tmpdir(), 'realtime-turn-'));
+process.on('exit', () => rmSync(LOG_DIR, { recursive: true, force: true }));
+
+const data = { persona: { name: '小满' }, userProfile: { nickname: '阿哲' } };
+const NOW = new Date('2026-12-01T12:00:00+08:00');
+
+function makeClient({ chunks = [REPLY, '\n\n<<emote:happy>>'], candidates = [] } = {}) {
+  const calls = [];
+  return {
+    calls,
+    async streamChatCompletion({ onDelta, onReasoning, messages, stage, label }) {
+      calls.push({ kind: 'generator', messages, stage, label });
+      for (const c of chunks) onDelta(c);
+      return {
+        content: chunks.join(''), reasoning: '', promptTokens: 120, completionTokens: 20,
+        cachedTokens: 30, usageKnown: true, firstTokenMs: 15, firstContentMs: 18,
+      };
+    },
+    async chatCompletion({ messages, jsonSchema, temperature }) {
+      calls.push({ kind: 'director', messages, jsonSchema, temperature });
+      return {
+        content: JSON.stringify({ stateChanges: candidates, summaryUpdate: null, memoryCandidates: [] }),
+        reasoning: '', promptTokens: 80, completionTokens: 25, cachedTokens: 0,
+      };
+    },
+  };
+}
+
+const illnessCandidate = {
+  operation: 'create', category: 'physical_condition', key: 'recent_illness',
+  value: '用户最近感冒了', confidence: 0.96, importance: 0.75,
+  durationType: 'temporary', evidence: '用户明确说：我感冒了',
+};
+
+test('S 模式：仅一次 Generator 调用；Director 不参与实时链路；事件顺序 message_start→delta*→done', async () => {
+  const client = makeClient();
+  const enqueued = [];
+  const director = { enqueue: (e) => enqueued.push(e) };
+  const events = [];
+  const result = await runRealtimeTurn({
+    client, data, message: '我感冒了', history: [], now: NOW, logDir: LOG_DIR, director,
+    emit: (event, payload) => events.push({ event, payload }),
+  });
+
+  assert.deepEqual(events.map((e) => e.event), ['message_start', 'delta', 'delta', 'done']);
+  assert.equal(client.calls.filter((c) => c.kind === 'generator').length, 1);
+  assert.equal(client.calls.filter((c) => c.kind === 'director').length, 0);
+  assert.equal(result.metrics.directorLatencyMs, 0);
+  assert.equal(result.metrics.llmCalls, 1);
+  assert.equal(result.metrics.cachedTokens, 30);
+  assert.ok(result.metrics.modelTTFTMs >= 0);
+  assert.ok(result.metrics.e2eTTFTMs >= 0);
+  assert.equal(result.reply, REPLY);
+  assert.equal(result.emote, 'happy');
+  assert.equal(result.segments.length, 1);
+  assert.ok(events.every((e) => e.event !== 'delta' || !e.payload.text.includes('emote')));
+  assert.equal(enqueued.length, 1);
+  assert.equal(enqueued[0].turnId, 'turn_001');
+  assert.equal(enqueued[0].sequence, 1);
+});
+
+test('异步 Director 在 done 之后才提交状态；不影响已发出的回复', async () => {
+  const events = [];
+  const stateManager = createStateManager();
+  const client = makeClient({ candidates: [illnessCandidate] });
+  const director = createAsyncDirector({
+    client, stateManager, logDir: LOG_DIR,
+    emit: (event, payload) => events.push({ event, payload }),
+  });
+
+  const result = await runRealtimeTurn({
+    client, data, message: '我感冒了', history: [], now: NOW, logDir: LOG_DIR,
+    stateManager, director, emit: (event, payload) => events.push({ event, payload }),
+  });
+
+  assert.equal(result.reply, REPLY);
+  assert.ok(events.findIndex((e) => e.event === 'done') >= 0);
+  await director.idle();
+
+  const states = stateManager.getStates('default');
+  assert.equal(states.length, 1);
+  assert.equal(states[0].value, '用户最近感冒了');
+  const update = events.find((e) => e.event === 'state_update');
+  assert.ok(update, '异步分析完成应发 state_update');
+  assert.ok(events.findIndex((e) => e.event === 'done') < events.findIndex((e) => e.event === 'state_update'));
+  assert.equal(client.calls.filter((c) => c.kind === 'director').length, 1);
+});
+
+test('场景 D：Director 尚未完成时，Generator 仍能从最近对话看到刚说的事实', async () => {
+  const client = makeClient({ chunks: ['行，股票我先不提'] });
+  const result = await runRealtimeTurn({
+    client, data, message: '最近股票怎么样？',
+    history: [{ role: 'user', content: '我感冒了' }, { role: 'assistant', content: '怎么突然感冒了？' }],
+    now: NOW, logDir: LOG_DIR, stateManager: createStateManager(),
+  });
+  assert.equal(result.snapshot.sequence, 1);
+  // 直接检查组装后的输入（client.calls 已记录本次 Generator 的 messages）
+  assert.ok(client.calls[0].messages[1].content.includes('我感冒了'));
+  assert.ok(client.calls[0].messages[1].content.includes('最近股票怎么样？'));
+});
+
+test('Director 失败不抛到实时链路，死信可查且状态保持不变', async () => {
+  const stateManager = createStateManager();
+  const client = makeClient();
+  client.chatCompletion = async () => { throw new Error('模拟 Director 失败'); };
+  const director = createAsyncDirector({ client, stateManager, logDir: LOG_DIR });
+
+  const result = await runRealtimeTurn({
+    client, data, message: '我感冒了', history: [], now: NOW, logDir: LOG_DIR,
+    stateManager, director,
+  });
+  assert.equal(result.reply, REPLY);
+  await director.idle();
+  assert.equal(stateManager.getStates('default').length, 0);
+  assert.equal(director.getDeadLetters().length, 1);
+});

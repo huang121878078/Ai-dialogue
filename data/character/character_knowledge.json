@@ -1,10 +1,11 @@
 {
   "_comment": "角色知识库：每条知识必须可追溯到 source_ids，否则只能标记为 inferred（不允许当事实）。status: active / stale / uncertain / retracted。",
-  "version": 6,
+  "version": 9,
   "items": [
     {
-      "id": "task_scifi_time_01_knowledge_001",
+      "id": "task_scifi_时间_01_knowledge_001",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "评论者认为，当代科幻对时间的处理已经从「未来预言」转向「因果结构的实验」",
       "claim_type": "interpretation",
       "source_ids": [
@@ -17,8 +18,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_002",
+      "id": "task_scifi_时间_01_knowledge_002",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "文章指出，一类作品把时间当作可以被重写的形式，探讨选择与后果之间的关系",
       "claim_type": "interpretation",
       "source_ids": [
@@ -31,8 +33,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_003",
+      "id": "task_scifi_时间_01_knowledge_003",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "另一类作品则强调时间的不可逆性，把人物的有限性作为叙事核心",
       "claim_type": "interpretation",
       "source_ids": [
@@ -45,8 +48,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_004",
+      "id": "task_scifi_时间_01_knowledge_004",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "作者提出，真正打动读者的往往不是设定本身，而是设定如何迫使人物做出艰难选择",
       "claim_type": "interpretation",
       "source_ids": [
@@ -59,8 +63,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_005",
+      "id": "task_scifi_时间_01_knowledge_005",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "文中还比较了不同作品处理时间悖论的差异，认为路径越简单、情感越集中",
       "claim_type": "interpretation",
       "source_ids": [
@@ -73,8 +78,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_006",
+      "id": "task_scifi_时间_01_knowledge_006",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "该文指出，时间议题在科幻中通常服务于三个目的：制造认知惊奇、检验伦理选择、承载情感遗憾",
       "claim_type": "interpretation",
       "source_ids": [
@@ -87,8 +93,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_007",
+      "id": "task_scifi_时间_01_knowledge_007",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "作者认为，只有当时间设定与人物动机咬合时，叙事才成立",
       "claim_type": "interpretation",
       "source_ids": [
@@ -101,8 +108,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_008",
+      "id": "task_scifi_时间_01_knowledge_008",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "文章提出，把时间当作纯粹炫技的作品容易空洞，而把时间当作情感容器的作品更容易留下余味",
       "claim_type": "interpretation",
       "source_ids": [
@@ -115,8 +123,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_009",
+      "id": "task_scifi_时间_01_knowledge_009",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "同时提醒读者注意：不同文化对时间循环的理解并不相同，不宜用单一框架概括",
       "claim_type": "interpretation",
       "source_ids": [
@@ -129,8 +138,9 @@
       "expires_at": null
     },
     {
-      "id": "task_scifi_time_01_knowledge_010",
+      "id": "task_scifi_时间_01_knowledge_010",
       "topic": "科幻文学",
+      "subtopic": "时间",
       "claim": "作者指出，写作时更关心人物在不可逆的时间中如何自处，而不是时间旅行的技术细节",
       "claim_type": "primary_source_statement",
       "source_ids": [
@@ -143,45 +153,468 @@
       "expires_at": null
     },
     {
-      "id": "task_coffee_01_knowledge_001",
-      "topic": "咖啡",
-      "claim": "文章指出，水温会影响萃取效率：温度偏高更容易萃出苦味与杂味，偏低则容易偏酸",
-      "claim_type": "interpretation",
+      "id": "task_scifi_时间_01_knowledge_011",
+      "topic": "科幻文学",
+      "subtopic": "时间",
+      "claim": "在访谈中，作者提到自己反复回到时间主题，是因为时间是所有人共享的限制条件",
+      "claim_type": "extracted_fact",
       "source_ids": [
-        "fixture_coffee_01"
+        "fixture_scifi_time_01"
       ],
-      "confidence": 0.6,
+      "confidence": 0.8,
       "status": "active",
       "lowQuality": false,
-      "created_at": "2026-11-06T09:00:00+08:00",
+      "created_at": "2026-11-01T09:00:00+08:00",
       "expires_at": null
     },
     {
-      "id": "task_coffee_01_knowledge_002",
-      "topic": "咖啡",
-      "claim": "作者认为，浅烘豆通常适合较高水温，深烘豆则更低",
-      "claim_type": "interpretation",
+      "id": "task_scifi_时间_01_knowledge_012",
+      "topic": "科幻文学",
+      "subtopic": "时间",
+      "claim": "他提到，一个好的时间设定应该让读者在合上书之后仍然会想：如果是我，会怎么选",
+      "claim_type": "extracted_fact",
       "source_ids": [
-        "fixture_coffee_01"
+        "fixture_scifi_time_01"
       ],
-      "confidence": 0.6,
+      "confidence": 0.8,
       "status": "active",
       "lowQuality": false,
-      "created_at": "2026-11-06T09:00:00+08:00",
+      "created_at": "2026-11-01T09:00:00+08:00",
       "expires_at": null
     },
     {
-      "id": "task_coffee_01_knowledge_003",
-      "topic": "咖啡",
-      "claim": "文中提醒，水温只是变量之一，研磨度与粉水比同样关键",
+      "id": "task_scifi_意识_02_knowledge_001",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "文章认为，意识议题在科幻中常常被用来追问「什么才算同一个人」",
       "claim_type": "interpretation",
       "source_ids": [
-        "fixture_coffee_01"
+        "fixture_scifi_consciousness_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_意识_02_knowledge_002",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "作者指出，意识上传的设定把身份问题变成了技术问题",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_consciousness_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_意识_02_knowledge_003",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "文中提出，这类作品的价值在于迫使读者思考连续性问题",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_consciousness_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_意识_02_knowledge_004",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "作者认为，意识上传叙事真正关心的不是技术，而是「原来的我还在不在」",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_consciousness_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_意识_02_knowledge_005",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "文章指出，复制与移动的区别被多数作品忽略",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_consciousness_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_意识_02_knowledge_006",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "claim": "文中提醒，这类讨论常与宗教和伦理观交织在一起",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_consciousness_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-03T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_001",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "文章指出，科幻对社会的想象往往比技术想象更保守",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_002",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "作者认为，真正有野心的作品会把制度本身当作变量",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_003",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "文中提出，社会结构设定只有在影响具体人物处境时才有效",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_004",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "作者认为，很多科幻作品的冲突本质上是制度冲突",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_02"
       ],
       "confidence": 0.6,
       "status": "active",
       "lowQuality": false,
-      "created_at": "2026-11-06T09:00:00+08:00",
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_005",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "文章指出，读者记住的常常不是设定，而是人物在制度里的处境",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_02"
+      ],
+      "confidence": 0.6,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_社会结构_03_knowledge_006",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "claim": "文中提醒，制度想象容易滑向说教",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_society_02"
+      ],
+      "confidence": 0.6,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-05T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_001",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "文章指出，思想实验式科幻有两种常见写法：一种先立规则再看后果，另一种从人物困境反推规则",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_thought_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_002",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "作者认为，后者更容易让读者代入",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_thought_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_003",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "文中提出，好的思想实验应该只有一个核心变量",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_scifi_thought_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_004",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "作者认为，一个足够锋利的前提可以撑起整部作品",
+      "claim_type": "primary_source_statement",
+      "source_ids": [
+        "fixture_scifi_thought_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_005",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "文章指出，前提越简单，推演空间越大",
+      "claim_type": "primary_source_statement",
+      "source_ids": [
+        "fixture_scifi_thought_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_scifi_思想实验_04_knowledge_006",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "claim": "文中提到，写作时最难的是克制——不要把设定解释得太满",
+      "claim_type": "extracted_fact",
+      "source_ids": [
+        "fixture_scifi_thought_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-07T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_time_philosophy_01_knowledge_001",
+      "topic": "时间哲学",
+      "subtopic": "时间的方向性",
+      "claim": "文章指出，物理学的基本方程大多不区分时间方向，但宏观经验却明显有方向",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_time_philosophy_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-10T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_time_philosophy_01_knowledge_002",
+      "topic": "时间哲学",
+      "subtopic": "时间的方向性",
+      "claim": "作者认为，熵增只是解释之一，并不是全部答案",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_time_philosophy_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-10T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_恒星演化_1_knowledge_001",
+      "topic": "天文学",
+      "subtopic": "恒星演化",
+      "claim": "文章指出，恒星的质量决定了它的演化路径",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_astronomy_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-11T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_恒星演化_1_knowledge_002",
+      "topic": "天文学",
+      "subtopic": "恒星演化",
+      "claim": "作者认为，大质量恒星寿命更短，但过程更剧烈",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_astronomy_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-11T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_恒星演化_1_knowledge_003",
+      "topic": "天文学",
+      "subtopic": "恒星演化",
+      "claim": "文中提到，太阳最终会进入红巨星阶段",
+      "claim_type": "extracted_fact",
+      "source_ids": [
+        "fixture_astronomy_01"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-11T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_光与时间_2_knowledge_001",
+      "topic": "天文学",
+      "subtopic": "光与时间",
+      "claim": "文章指出，光速有限意味着我们看到的宇宙永远是过去的宇宙",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_astronomy_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-13T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_光与时间_2_knowledge_002",
+      "topic": "天文学",
+      "subtopic": "光与时间",
+      "claim": "作者认为，这一点让天文观测天然带有时间维度",
+      "claim_type": "interpretation",
+      "source_ids": [
+        "fixture_astronomy_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-13T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_光与时间_2_knowledge_003",
+      "topic": "天文学",
+      "subtopic": "光与时间",
+      "claim": "文中举例，看到几十亿光年外的星系，就是看到几十亿年前的样子",
+      "claim_type": "extracted_fact",
+      "source_ids": [
+        "fixture_astronomy_02"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-13T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_宇宙时间_3_knowledge_001",
+      "topic": "天文学",
+      "subtopic": "宇宙时间",
+      "claim": "作者认为，宇宙时间尺度与人类经验尺度差距过大，导致直觉常常失效",
+      "claim_type": "primary_source_statement",
+      "source_ids": [
+        "fixture_astronomy_03"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-15T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_宇宙时间_3_knowledge_002",
+      "topic": "天文学",
+      "subtopic": "宇宙时间",
+      "claim": "文章指出，把宇宙史压缩成一年可以更直观地理解",
+      "claim_type": "primary_source_statement",
+      "source_ids": [
+        "fixture_astronomy_03"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-15T09:00:00+08:00",
+      "expires_at": null
+    },
+    {
+      "id": "task_astronomy_宇宙时间_3_knowledge_003",
+      "topic": "天文学",
+      "subtopic": "宇宙时间",
+      "claim": "文中提到，人类的全部历史在这张表上只占最后几秒",
+      "claim_type": "extracted_fact",
+      "source_ids": [
+        "fixture_astronomy_03"
+      ],
+      "confidence": 0.8,
+      "status": "active",
+      "lowQuality": false,
+      "created_at": "2026-11-15T09:00:00+08:00",
       "expires_at": null
     }
   ]

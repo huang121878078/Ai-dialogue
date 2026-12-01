@@ -1,0 +1,197 @@
+/**
+ * realtime-turn.js — 文档第 4 章的实时主链路
+ *
+ * 用户消息 → 生成 turnId/sequence → 组装上下文快照 → **一次**流式 LLM 调用
+ * → 首个有效文本立即推送 → done → 之后才把事件交给异步 Director。
+ *
+ * 实时主链路绝不等待 Director / StateManager 的模型分析。
+ */
+
+import { assembleContext } from './context-assembler.js';
+import { createControlStripper, parseReplyControl, splitSegments, EMOTES } from './reply-format.js';
+import { TEMPERATURES, estimateCostCNY } from './model-client.js';
+import { SessionLogger } from './logger.js';
+
+/** 进程内会话序号（生产应放 Redis；实验台够用） */
+const sequences = new Map();
+export function nextSequence(sessionId) {
+  const id = String(sessionId ?? 'session_default');
+  const n = (sequences.get(id) ?? 0) + 1;
+  sequences.set(id, n);
+  return n;
+}
+export function resetSequences() {
+  sequences.clear();
+}
+
+/**
+ * @param {{ client: object, data: object, message: string, history?: Array<object>,
+ *   sessionId?: string, userId?: string, sequence?: number, stateManager?: object,
+ *   director?: object, emit?: Function, externalSignal?: AbortSignal,
+ *   includeThinking?: boolean, logDir?: string, now?: Date }} params
+ */
+export async function runRealtimeTurn({
+  client,
+  data,
+  message,
+  history = [],
+  sessionId = 'session_default',
+  userId = 'default',
+  sequence: explicitSequence,
+  stateManager,
+  director,
+  emit = () => {},
+  externalSignal,
+  includeThinking = false,
+  logDir,
+  now = new Date(),
+}) {
+  const gatewayReceivedAt = Date.now();
+  const sequence = Number.isFinite(explicitSequence) ? explicitSequence : nextSequence(sessionId);
+  const turnId = `turn_${String(sequence).padStart(3, '0')}`;
+  const eventId = `${sessionId}:${turnId}`;
+  const metrics = {
+    mode: 'S',
+    turnId,
+    sequence,
+    gatewayReceivedAt,
+    messagePersistedAt: gatewayReceivedAt, // 实验台消息随请求到达即视为已记录
+    contextLoadStartAt: null,
+    contextReadyAt: null,
+    llmRequestStartAt: null,
+    llmFirstTextAt: null,
+    serverFirstDeltaAt: null,
+    modelTTFTMs: null,
+    e2eTTFTMs: null,
+    directorLatencyMs: 0, // 架构约束：Director 不在首字链路上
+    generatorFirstTokenMs: null,
+    generatorTokens: { input: 0, output: 0 },
+    cachedTokens: 0,
+    llmCalls: 1,
+    totalLatencyMs: 0,
+    degraded: false,
+    estimatedCostCNY: 0,
+  };
+
+  const logger = new SessionLogger({ logDir });
+  let reply = '';
+  let reasoning = '';
+  let segments = [];
+  let emote = null;
+
+  try {
+    // ---- 1. 上下文快照（无 LLM、无远程依赖） ----
+    metrics.contextLoadStartAt = Date.now();
+    const states = stateManager?.getStates(userId) ?? [];
+    const stateVersion = stateManager?.getVersion(userId) ?? 0;
+    const { messages, snapshot } = assembleContext({
+      data: { ...data, stateVersion },
+      message,
+      history,
+      states,
+      sessionId,
+      turnId,
+      sequence,
+      userId,
+      now,
+    });
+    metrics.contextReadyAt = Date.now();
+    metrics.contextAssemblerMs = metrics.contextReadyAt - metrics.contextLoadStartAt;
+
+    emit('message_start', {
+      turnId, sequence, sessionId,
+      snapshot: { ...snapshot, activeStates: states.length },
+    });
+
+    // ---- 2. 唯一一次模型调用：流式，收到有效文本立即推送 ----
+    const stripper = createControlStripper((text) => {
+      if (!text) return;
+      if (metrics.serverFirstDeltaAt === null) {
+        metrics.serverFirstDeltaAt = Date.now();
+        metrics.e2eTTFTMs = metrics.serverFirstDeltaAt - gatewayReceivedAt;
+      }
+      emit('delta', { turnId, text });
+    });
+
+    metrics.llmRequestStartAt = Date.now();
+    const result = await client.streamChatCompletion({
+      messages,
+      temperature: TEMPERATURES.generator,
+      externalSignal,
+      includeThinking,
+      stage: 'generator',
+      label: 'S 实时',
+      onDelta: (chunk) => {
+        reply += chunk;
+        stripper.push(chunk);
+        if (metrics.llmFirstTextAt === null && chunk) {
+          metrics.llmFirstTextAt = Date.now();
+          metrics.modelTTFTMs = metrics.llmFirstTextAt - metrics.llmRequestStartAt;
+        }
+      },
+      onReasoning: (text) => {
+        reasoning += text;
+        if (includeThinking) emit('reasoning', { text, source: 'generator' });
+      },
+    });
+    stripper.flush();
+
+    const parsed = parseReplyControl(reply);
+    reply = parsed.text;
+    emote = parsed.emote;
+    segments = splitSegments(reply);
+    if (reply.length < 15) emote = null;
+    metrics.generatorFirstTokenMs = result.firstTokenMs ?? null;
+    metrics.generatorTokens = { input: result.promptTokens ?? 0, output: result.completionTokens ?? 0 };
+    metrics.cachedTokens = result.cachedTokens ?? 0;
+    metrics.usageKnown = result.usageKnown !== false;
+    metrics.estimatedCostCNY = estimateCostCNY({
+      directorTokens: { input: 0, output: 0 },
+      generatorTokens: metrics.generatorTokens,
+    });
+    metrics.totalLatencyMs = Date.now() - gatewayReceivedAt;
+
+    emit('done', {
+      metrics,
+      turnId,
+      segments,
+      emote,
+      emoteMeta: emote && Object.hasOwn(EMOTES, emote) ? EMOTES[emote] : null,
+      degraded: false,
+    });
+
+    // ---- 3. 对话已经完成，之后才投递异步事件（不阻塞响应） ----
+    const event = {
+      eventId, userId, sessionId, turnId, sequence,
+      message, reply: parsed.text,
+      occurredAt: new Date().toISOString(),
+      schemaVersion: 1,
+    };
+    // enqueue() 只做入队（Director 内部用 setImmediate 启动分析），不做任何模型等待
+    try {
+      director?.enqueue(event);
+    } catch (err) {
+      console.warn(`[realtime] 异步事件入队失败（不影响回复）：${err?.message ?? err}`);
+    }
+
+    logger.log({
+      timestamp: new Date().toISOString(),
+      mode: 'S',
+      message,
+      reply: parsed.text,
+      segments,
+      emote,
+      snapshot,
+      activeStates: states,
+      metrics,
+      generatorReasoning: includeThinking ? reasoning : null,
+      asyncEvent: event,
+    });
+
+    return { reply: parsed.text, segments, emote, brief: null, validation: null, metrics, snapshot, loggerFile: logger.filePath };
+  } catch (err) {
+    metrics.totalLatencyMs = Date.now() - gatewayReceivedAt;
+    logger.log({ timestamp: new Date().toISOString(), mode: 'S', message, reply, metrics, error: err?.message ?? String(err) });
+    throw err;
+  }
+}

@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>双模型陪伴实验台 · qwen3.7-flash</title>
+  <title>陪伴实验台 · DeepSeek Flash</title>
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <!-- 顶栏：标题 / 模式选择 / 重置 -->
   <header class="topbar">
     <div class="topbar-title">
-      <h1>双模型陪伴实验台</h1>
-      <span class="topbar-sub">qwen3.7-flash · 静态数据验证</span>
+      <h1>陪伴实验台</h1>
+      <span class="topbar-sub">deepseek-flash · 静态数据验证</span>
     </div>
     <div class="mode-picker" id="mode-picker">
       <label class="mode-option">
@@ -44,11 +44,16 @@
         <span class="mode-name">R</span>
         <span class="mode-desc">智能路由 · 快慢分流</span>
       </label>
+      <label class="mode-option">
+        <input type="radio" name="mode" value="S" />
+        <span class="mode-name">S</span>
+        <span class="mode-desc">低延迟 · 一次调用 + 异步分析</span>
+      </label>
     </div>
     <button id="reset-btn" class="btn-secondary" type="button">重置会话</button>
     <button id="memory-reset-btn" class="btn-secondary" type="button" title="清空默认测试设备在 CompanionMem 的全部记忆，并把本地会话一并重置——每次测试前用">清空测试记忆</button>
     <span id="memory-agent" class="memory-agent" title="当前记忆归属的 CompanionMem 设备号（.env 配置 CM_AGENT_ID 可切换）"></span>
-    <label class="thinking-toggle" title="开启 qwen3.7 思考模式：Director 与 Generator 的思考过程会实时显示在回复上方的折叠区。注意：会增加耗时与 token 消耗">
+    <label class="thinking-toggle" title="开启 DeepSeek 思考模式：思考过程会实时显示在回复上方的折叠区。注意：会显著增加耗时与 token 消耗">
       <input type="checkbox" id="thinking-toggle" />
       <span>显示模型思考</span>
     </label>
@@ -64,7 +69,7 @@
       <div class="messages" id="messages">
         <div class="empty-hint" id="empty-hint">
           选择一种模式，向「小满」说点什么吧。<br />
-          A/B 为单模型对照，C/D 为双模型（Director 分析 → Generator 回复），R 为智能路由（简单消息直答 / 复杂消息走双模型）。
+          A/B 单模型对照，C/D/E 双模型对照，R 智能路由，S 为低延迟新架构：一次模型调用流式回复，Director 在后台异步沉淀状态。
         </div>
       </div>
       <div class="composer">
@@ -83,6 +88,7 @@
       <div class="panel-tabs">
         <button class="panel-tab active" data-tab="analysis" type="button">本轮分析</button>
         <button class="panel-tab" data-tab="metrics" type="button">指标</button>
+        <button class="panel-tab" data-tab="states" type="button">状态</button>
         <button class="panel-tab" data-tab="data" type="button">数据</button>
         <button class="panel-collapse" id="panel-collapse" type="button" title="折叠/展开面板">»</button>
       </div>
@@ -126,7 +132,13 @@
           </div>
         </div>
 
-        <!-- Tab 3: 静态数据 -->
+        <!-- Tab 3: 持续状态（S 模式） -->
+        <div class="tab-page" id="tab-states">
+          <div class="tab-placeholder">S 模式下，这里展示异步 Director 沉淀的用户持续状态。</div>
+          <div id="states-content" class="data-tree"></div>
+        </div>
+
+        <!-- Tab 4: 静态数据 -->
         <div class="tab-page" id="tab-data">
           <div id="data-content" class="data-tree">加载静态数据中…</div>
         </div>

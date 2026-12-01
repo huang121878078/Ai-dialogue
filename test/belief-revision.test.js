@@ -107,7 +107,11 @@ test('高可信来源 + interpretation 类观点 → approve 登记证据，但�
 });
 
 test('高可信来源 + 价值判断类观点 → hold（需人工审核）', () => {
-  const research = makeResearch({ reliability: 'high' });
+  // 用与 belief_value（情感浓度 > 设定复杂度）真正冲突的陈述，而不是无关命题
+  const research = makeResearch({
+    reliability: 'high',
+    text: '作者认为，情感浓度并不重要，设定复杂度才是评判作品的标准',
+  });
   const proposal = reflectOnResearch({
     researchResult: research,
     characterKnowledge: { items: [] },

@@ -4,6 +4,8 @@
  *  C：conversationStrategy 必填，characterContribution 禁止
  *  D：conversationStrategy 禁止，characterContribution 禁止
  *  E（C + Character Agency）：conversationStrategy 与 characterContribution 均必填
+ *  R（智能路由 cognitive 通道）：使用独立的极简 schema（r-brief.schema.json），
+ *    只保留理解/记忆/策略/安全四段，输出 token 约减半。
  */
 
 import { readFileSync } from 'node:fs';
@@ -35,9 +37,19 @@ schemaD.properties.characterContribution = false;
 const schemaE = cloneSchema(baseSchema);
 schemaE.required = [...baseSchema.required, 'conversationStrategy', 'characterContribution'];
 
+/**
+ * R 模式（智能路由 cognitive 通道）schema：独立的极简 Brief。
+ * 只保留生成端真正会用到的四段，输出 token 约减一半——这是「认知分析值不值这些延迟」的关键：
+ * 同样的理解质量，用更少的字段表达。
+ */
+const schemaR = JSON.parse(
+  readFileSync(new URL('../schemas/r-brief.schema.json', import.meta.url), 'utf-8')
+);
+
 const validateC = ajv.compile(schemaC);
 const validateD = ajv.compile(schemaD);
 const validateE = ajv.compile(schemaE);
+const validateR = ajv.compile(schemaR);
 
 /**
  * 把 schema 节点递归转为 OpenAI 系 strict json_schema 兼容的「严格变体」：
@@ -86,28 +98,32 @@ const strictSchemaC = toStrictNode(cloneSchema(schemaC));
 const strictSchemaD = toStrictNode(cloneSchema(schemaD));
 /** E 模式严格变体（策略 + 角色贡献均必填） */
 const strictSchemaE = toStrictNode(cloneSchema(schemaE));
+/** R 模式严格变体（极简 Brief） */
+const strictSchemaR = toStrictNode(cloneSchema(schemaR));
 
 /**
  * 获取指定模式的 strict json_schema 变体（用于 response_format json_schema 严格模式）
- * @param {'C'|'D'|'E'} mode 实验模式
+ * @param {'C'|'D'|'E'|'R'} mode 实验模式
  * @returns {object} 严格变体 schema（同一引用，调用方不得修改）
  */
 export function getStrictJsonSchema(mode) {
   if (mode === 'E') return strictSchemaE;
+  if (mode === 'R') return strictSchemaR;
   return mode === 'C' ? strictSchemaC : strictSchemaD;
 }
 
 /**
  * 校验 Brief
  * @param {object} brief 待校验对象
- * @param {'C'|'D'|'E'} mode 实验模式
+ * @param {'C'|'D'|'E'|'R'} mode 实验模式
  * @returns {{valid: boolean, errors: string[]}}
  */
 export function validateBrief(brief, mode) {
   if (brief === null || typeof brief !== 'object' || Array.isArray(brief)) {
     return { valid: false, errors: ['Brief 必须是 JSON 对象'] };
   }
-  const validator = mode === 'E' ? validateE : mode === 'C' ? validateC : validateD;
+  const validator =
+    mode === 'E' ? validateE : mode === 'R' ? validateR : mode === 'C' ? validateC : validateD;
   const valid = validator(brief);
   if (valid) return { valid: true, errors: [] };
   const errors = (validator.errors ?? []).map(

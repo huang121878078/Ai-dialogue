@@ -1,0 +1,12 @@
+{
+  "id": "fixture_astronomy_01",
+  "url": "https://example.org/stellar-life",
+  "title": "恒星的一生：从星云到白矮星",
+  "publisher": "示例天文科普（虚构）",
+  "published_at": "2026-10-22",
+  "source_type": "reputable_secondary",
+  "reliability": "high",
+  "topic": "天文学",
+  "subtopic": "恒星演化",
+  "content": "文章指出，恒星的质量决定了它的演化路径。作者认为，大质量恒星寿命更短，但过程更剧烈。文中提到，太阳最终会进入红巨星阶段。"
+}

@@ -1,6 +1,8 @@
 # AI 陪伴双模型实验对话控制台
 
-一个 AI 陪伴产品的静态数据验证实验台：**Director** 模型先理解用户、分析记忆、（视模式）制定交流策略，输出结构化的 Dynamic Conversation Brief；**Generator** 模型再据此生成自然回复。网页控制台用于人工体验回复质量并观察中间产物。全部用户数据来自本地静态 JSON（画像、记忆、情绪、关系），不接数据库。模型为 qwen3.7-flash（阿里云百炼，OpenAI 兼容模式）。
+一个 AI 陪伴产品的静态数据验证实验台：A/B 为单模型对照，C/D/E 为 Director → Generator 双模型对照，R 为智能路由，**S 为《低延迟 AI 生活陪伴架构设计方案 V1.0》的落地实现**（单模型实时流式 + 异步 Director + 持续状态管理）。网页控制台用于人工体验回复质量并观察中间产物。全部用户数据来自本地静态 JSON（画像、记忆、情绪、关系），不接数据库。
+
+模型已切换为 **DeepSeek OpenAI 兼容接口**：用户指定的 `deepseek-v3.1-flash` 被 API 明确拒绝（当前只接受 `deepseek-flash` / `deepseek-v4-pro`），因此默认使用当前 Flash 型号 `deepseek-flash`（DeepSeek-V4.1-Flash-1017），可通过 `DEEPSEEK_MODEL` 覆盖。实测关闭思考后首字延迟 228–624ms。
 
 ## 架构
 
@@ -25,7 +27,7 @@
 
 1. Node.js 24 / 26 LTS
 2. 安装依赖：`npm install`
-3. 复制 `.env.example` 为 `.env`，填入 `DASHSCOPE_API_KEY=` 你的百炼 API Key（在百炼控制台 https://bailian.console.aliyun.com 的「API-KEY 管理」中创建；需先开通百炼模型服务）
+3. 复制 `.env.example` 为 `.env`，填入 `DEEPSEEK_API_KEY=` 你的 DeepSeek API Key（https://platform.deepseek.com）
 
 ## 启动
 
@@ -35,7 +37,7 @@ npm start
 
 服务监听 `127.0.0.1:3000`（端口可用环境变量 `PORT` 修改），浏览器打开 http://127.0.0.1:3000 。
 
-启动时若缺少 `DASHSCOPE_API_KEY` 会直接报错退出，请先完成上面的 `.env` 配置。
+启动时若缺少 `DEEPSEEK_API_KEY` 会直接报错退出，请先完成上面的 `.env` 配置。
 
 ## 控制台调试日志
 
@@ -80,9 +82,62 @@ npm start
 | C | 双模型 | Director 输出完整 Brief（含 conversationStrategy）→ 校验 → Generator | 引入理解与策略规划后的回复质量上限 |
 | D | 双模型 | Director 只做理解与记忆分析（**不输出策略**）→ Generator | 拆分变量：策略本身贡献了多少（C - D 即策略的净效应） |
 | E | 双模型 | **C + Character Agency**：额外注入角色自身认知（`character_core` 稳定层 / `character_state` 动态层），Director 额外输出 `characterContribution`（本轮角色自己的观点/兴趣/待续话题 + 主动方式 + 观点强度） | 拆分「角色主体性」的净增量：E - C 即「角色有自己的观点和兴趣」带来的收益 |
-| R | 智能路由 | Router 判定：简单对话（问候/闲聊/应答）→ **Fast Path**（Generator 直答，轻量上下文无记忆）；复杂消息（情绪/记忆/画像/推荐/长文）→ **Cognitive Path**（完整 C 链路）；安全信号强制 Cognitive | 验证「避免不必要的认知计算」：简单消息的延迟收益 vs 复杂消息的质量保障 |
+| R | 智能路由 | Router 三档判定：问候/日常分享/短纠正 → **Fast Path**（无记忆单趟）；无强信号的短句 → **Light Path**（带记忆单趟，跳过策略层，即「小黎式」路径）；情绪/记忆/画像/长文 → **Cognitive Path**（Director 极简 Brief + Generator）；安全信号强制 Cognitive | 验证「避免不必要的认知计算」：三档的延迟—质量曲线。实测 Fast ≈1.2s / Light ≈1.2s / Cognitive ≈3.8–5.5s |
+| **S** | **低延迟新架构** | **每轮只调用一次 Generator 并流式输出；Director 移到 SSE done 之后异步分析，产出状态变更候选；StateManager 负责生命周期/来源/版本/乱序保护；ContextAssembler 分层组装固定前缀 + 时间 + 活跃状态 + 近期对话；不改已发出的回复** | 验证架构文档 V1.0 的两个核心问题：首字延迟（实测模型 TTFT 228–624ms）与跨话题记忆连续性（感冒 → 股票 → 康复 / 纠正 / 乱序） |
 
-A/B/C/D/E 使用同一套静态数据与人格，仅注入方式与流程不同，便于横向对比；R 为工程化模式（对应 PM 性能方案第二节的三种处理路径）。
+A/B/C/D/E 使用同一套静态数据与人格，仅注入方式与流程不同，便于横向对比；R 为工程化模式（对应 PM 性能方案第二节的三种处理路径）；S 为架构文档 V1.0 的独立实现，与 C/D/E 的双模型串行链路直接对照。
+
+### S 模式实现要点
+
+| 模块 | 文件 | 职责 |
+|---|---|---|
+| `ContextAssembler` | `src/context-assembler.js` | 固定层（规则 + 角色画像）保持不变以复用 Prompt Cache；动态层顺序：时间 → 活跃状态 → 少量记忆 → 近期对话 → 当前消息；输出不可变上下文快照 |
+| `StateManager` | `src/state-manager.js` | `active/resolved/expired/retracted/uncertain` 生命周期；来源 turnId/sequence、confidence、version、history；幂等 + 迟到 sequence 拒绝；本地 JSON 原子落盘（`data/runtime/user-states.json`） |
+| `AsyncDirector` | `src/async-director.js` | 对话结束后串行消费事件，DeepSeek `json_schema` 严格输出状态变更候选；失败进死信队列，不影响已发回复；完成发 `state_update` |
+| `RealtimeTurn` | `src/realtime-turn.js` | 生成 turnId/sequence → 组装快照 → **一次**流式调用 → 首个有效文本立刻推送 → done → 入队异步事件 |
+| Prompt | `prompts/realtime.system.md` / `prompts/async-director.system.md` | 实时角色规则（含「状态在上下文里 ≠ 该说出口」）；后台提取规则 |
+
+S 模式前端新增「状态」面板，可直接查看异步沉淀的结果；指标面板显示模型 TTFT / 端到端首字 / 上下文组装耗时 / Prompt Cache 命中 token。
+
+自测命令：
+
+```bash
+npm run test:realtime   # 15 个确定性单测（状态生命周期、乱序、上下文快照、实时链路一次调用）
+npm run live:smoke      # 真实调用 DeepSeek，跑感冒→股票→康复→纠正→乱序 10 项断言
+```
+
+### 对话质量约束（回复形态 + 机器自检）
+
+Prompt 层（`prompts/generator.system.md`，所有模式生效）——三条硬规则，都来自实测反例：
+
+| 规则 | 内容 | 反例（实测出现过） |
+|---|---|---|
+| **长度与形状** | 默认**两句 25–45 字 = 一句反应 + 一句自己的话**；一轮最多一个问句；禁菜单/导师范儿/总结陈词/复述自己 | 「想起之前看你加班到深夜的样子……这已经是不错的结局了」（138 字） |
+| **口语颗粒度** | 每轮至少一个语气标记 / 半句自己的状态 / 一个具体的东西 / 允许话没说完；`persona.voice` 里定义了角色自己的口癖，`notMine` 明确排除傲娇型腔调（哟/哼/切/喂） | 「有啊，红油抄手也是带汤的。」（正确但干） |
+| **事实与归属** | 不许从「中午/刚下班」推算钟点；用户给的数字要复述；**自己说过的话不能算到对方头上**；记忆里的人/物属于用户 | 11:29 说成「正午十二点半」且用户纠正后仍复用；「你刚才不是自己说它们是一回事嘛」 |
+| **重大决定不助推** | 辞职/分手/借贷等话题，不唱赞歌（「那就顺着心意来」），只帮他把决定想清楚——问一句最关键的，或指出他没算的那一步 | 「我打算辞职了」→「那就顺着心意来，别委屈自己」 |
+
+### 回复形态：分段（segments）+ 情绪节拍（emote）
+
+语音陪伴产品的回复不是「一段话」，而是「1–3 个气口 + 一个非语言节拍」。实测同类产品的单条消息就是 `segments[] + 表情插入点`。
+
+**输出契约**（写在 prompt 里，模型只需遵守两条）：正文按空行分 1–3 段；需要时在**最后单独一行**写 `<<emote:xxx>>`。
+
+**为什么不用 JSON**：JSON 会破坏流式——用户会先看到 `{"segments":[` 的半截括号。用行尾控制标记，正文可以边生成边显示，标记在流式时被 `createControlStripper` 吞掉（支持逐字符到达，正文里的单个 `<` 不会被误吞）。
+
+**情绪集合只有 6 个强情绪**：`happy / playful / shy / sad / surprised / tired`。
+
+> 设计教训：最初把 `warm`（温和）放进集合，模型立刻把它当默认值，覆盖率飙到 **50%**；砍掉「底色类」情绪后回到 **33%**（目标 25–35%）。**节拍是事件，不是底色。**
+
+前端：流式阶段显示纯文本（保首字延迟），`done` 时按 segments 重排为多段依次浮现，并在气泡末尾贴情绪徽标；指标面板显示「回复形态 N 段 · 情绪 xxx」。
+
+代码层（`src/quality-check.js`，零 LLM 成本）——每轮算三项写进 `metrics`，异常时终端告警、前端指标面板可见：
+
+- **`timeConsistency`**：解析回复中的中文/阿拉伯钟点（`十一点半`、`11:29`），同句需含「现在/这会儿/都…了」才判定，容差 45 分钟；不一致打 `mismatch`
+- **`replyRepeatChars`**：与上一条助手消息的最长公共子串，≥12 字判定为模板复用
+- **`replyChars`**：回复字数（>90 提示偏长）
+
+> 实测：同一组四轮对话，改前 117/138/176/179 字、时延 2.2/7.9/8.8/9.0s、两轮逐字重复 50 字；改后 19/21/39/47 字、1.6/1.5/1.0/1.1s、重复 ≤2 字。
 
 ### 角色主体性（Character Agency，E 模式）
 
@@ -115,16 +170,20 @@ experiment/
 │                      #   + character_core（角色稳定认知）/ character_state（角色动态认知）/ test_cases（主体性用例）
 │   ├── character/     # 学习系统数据：core / interest_seeds / state / knowledge / beliefs / queue / history
 │   └── research/fixtures/  # 本地研究资料（模拟网页，含低质量与提示注入样本）
-├── scripts/           # demo-learning.js（自主学习闭环演示）
+├── scripts/           # demo-learning.js（自主学习闭环）· seed-nebula / seed-companionmem / compare-memory
 ├── src/learning/      # curiosity-engine / research-pipeline / reflection-engine / evolution-evaluator / commit-evolution / rules / store
-├── schemas/           # director-brief.schema.json（Ajv draft-07，C/D/E 由代码派生变体）
+├── schemas/           # director-brief.schema.json（C/D/E 由代码派生变体）+ r-brief.schema.json（R 的极简 Brief）
 ├── prompts/           # director.system.md / generator.system.md
 ├── src/
 │   ├── server.js        # 原生 node:http：静态文件 + API（/api/chat SSE、/api/data）
 │   ├── orchestrator.js  # 编排：上下文组装、调度、校验、降级、指标、日志
 │   ├── director.js      # Director 调用、JSON 提取、修复重试；D 模式裁剪策略段
-│   ├── generator.js     # Generator 消息组装（A/B 与 C/D 两套）与流式生成
-│   ├── model-client.js  # qwen3.7-flash 客户端（原生 fetch，超时/重试/思考模式关闭）
+│   ├── generator.js     # Generator 消息组装（A/B / light / fast / C-D-E 四套）与流式生成
+│   ├── quality-check.js # 回复自检：时间一致性（中文钟点解析）+ 自我复述（最长公共子串）
+│   ├── reply-format.js  # 回复形态：流式控制标记过滤 + 分段（segments）+ 情绪节拍（emote）
+│   ├── nebula-client.js # Nebula 本地记忆引擎适配层（四臂召回，零依赖）
+│   ├── model-client.js  # DeepSeek OpenAI 兼容客户端（原生 fetch，thinking 默认 disabled，prompt cache usage）
+│   ├── context-assembler.js / state-manager.js / async-director.js / realtime-turn.js  # S 模式新架构四模块
 │   ├── validators.js    # Ajv 校验、记忆白名单校验、JSON 提取
 │   ├── console-logger.js # 控制台模型 IO 调试日志（完整上下文/返回/耗时）
 │   └── logger.js        # JSONL 实验日志（results/session-*.jsonl）
@@ -139,12 +198,17 @@ experiment/
 - `enableSearch`（默认 false）：开启**联网搜索工具模式**（对齐 Yodada 的 function calling 设计）——Generator 挂载 `web_search` 工具（阿里云 IQS 统一搜索，需配置 `IQS_API_KEY`），模型按工具描述中的调用原则**自主决定是否搜索**；搜索结果以「标题/来源/链接/摘要」Markdown 回填（前 5 条，带来源）。适用场景：实时资讯、新闻、特定实体查询、用户明确要求搜索；闲聊与情绪陪伴不会触发搜索。工具调用过程经 `tool_call` / `tool_result` 事件实时可见（前端显示「🔧 正在联网搜索…」状态条）。
 - **时间工具**（始终挂载，零成本）：`getLocalTime` function calling 工具（模型按需查询当前本地时间，含星期与时区）；与每轮的运行时时间注入（见下）构成双保险——同 Yodada 的 TimeSituationInjector + TimeFunctionProvider 设计。
 - **运行时时间注入**（始终开启，无需参数）：每轮对话的 Director 与 Generator 输入中自动注入「当前时间（系统运行时时钟，UTC+8）」——涉及时间判断（今天星期几/现在几点）一律以此时钟为准，模型不会用训练数据或静态记忆充当当前时间。
-- **CompanionMem 长记忆**（配置 `CM_API_URL` / `CM_API_KEY` 后启用，优先级最高）：C/D/E/R 模式的 Director 候选记忆从 Yodada 生产同款 CompanionMem 服务实时召回——记忆带 **L0 原始对话 / L1 蒸馏摘要分层**、归属人、事件时间、置信度元信息；recall 响应的 **context 分区**（state：心情/身体/压力；relation_state：态度/信任/亲密/冲突/边界）有值时会覆盖 Director 输入中的静态情绪/关系数据（无值时保持 `data/emotion.json` / `data/relationship.json` 兜底）。
+- **Nebula 本地记忆**（`MEMORY_SOURCE=nebula` 时启用，优先级最高）：接入 [yb-zhai/agent-memory](https://github.com/yb-zhai/agent-memory) 的零依赖本地引擎——**四臂召回**（词法 TF-IDF / FSRS 激活衰减 / 图扩散 2 跳 / 画像），纯 Node.js + JSONL，不联网、不调模型、不烧 token。实测召回 p50 **0.2ms**。领域同义词走 `data/nebula-synonyms.json`（纯词法不懂「猫→芝麻」，必须靠这份词表补）。接入代码：`src/nebula-client.js`；对比脚本：`npm run compare:memory[:syn]`。
+- **CompanionMem 长记忆**（配置 `CM_API_URL` / `CM_API_KEY` 后启用）：C/D/E/R 模式的 Director 候选记忆从 Yodada 生产同款 CompanionMem 服务实时召回——记忆带 **L0 原始对话 / L1 蒸馏摘要分层**、归属人、事件时间、置信度元信息；recall 响应的 **context 分区**（state：心情/身体/压力；relation_state：态度/信任/亲密/冲突/边界）有值时会覆盖 Director 输入中的静态情绪/关系数据（无值时保持 `data/emotion.json` / `data/relationship.json` 兜底）。
+
+> 两套记忆源的实测对比见 `analysis/记忆引擎对比-Nebula-vs-CompanionMem.md`：同一份 26 条语料、12 道标注题，纯词法 Nebula 与 CompanionMem 命中打平（75% vs 75%），但 Nebula 快 340 倍、负样本干净返回空；补领域同义词后 Nebula 到 100%。
   - **默认测试设备**：`CM_AGENT_ID` 未配置时自动使用写死的测试设备 `c8:47:8c:de:ad:01`（与生产记忆完全隔离），并**默认开启写入闭环**——实验台的每轮对话会异步写入并触发服务端蒸馏（L0→L1），后续轮次即可召回，形成「对话→记忆→召回」的自演化测试体。
   - 接 Yodada 生产设备时显式配置 `CM_AGENT_ID`（此时写入必须显式 `MEMORY_WRITE=on`，防止污染生产记忆库）。
 - **Mem0 长记忆**（配置 `MEM0_API_URL` / `MEM0_API_KEY` / `MEM0_AGENT_ID` 且 CM_* 未配置时启用）：Director 候选记忆从 Mem0 实时检索（Yodada 上一代记忆方案，扁平记忆无分层，top 8 / threshold 0.3）。未配置任何记忆服务时使用静态 `data/memories.json`（A/B 对照组始终用静态数据，保证实验可比性）。当前轮实际使用的记忆源会显示在启动横幅与 JSONL 日志的 `memorySource` 字段（`companionmem` / `mem0` / `static`）。
 - `GET /api/data`：返回全部静态数据 JSON（前端「数据」面板用）。
 - `POST /api/reset`：后端无会话状态，重置在前端本地完成，此接口仅返回确认。
+- `GET /api/states?userId=default[&status=active]`：S 模式持续状态查询；`status=all` 可看 resolved / retracted / uncertain 等历史状态。响应含 `version` 与带来源、置信度、版本的 `states` 数组。
+- S 模式 SSE 事件序列：`message_start`（含上下文快照与活跃状态数）→ `delta`* → `done`（含 TTFT 与一次调用标记）。异步 Director 完成后发 `state_update`（通常流已关闭，前端改为轮询 `/api/states`）。
 - `POST /api/memory/reset`：**清空默认测试设备（c8:47:8c:de:ad:01）在 CompanionMem 的全部记忆**——测试前重置用（前端「清空测试记忆」按钮）。安全限制：当前配置了非默认 `CM_AGENT_ID`（如 Yodada 生产设备）时返回 403 拒绝，清生产记忆请走 Yodada 侧管理。
 
 每轮会写入 `results/session-YYYYMMDD-HHmmss-SSS.jsonl`（时间戳到毫秒，同一秒内的多个请求不会合并到同一文件；测试运行时写入系统临时目录，不污染 `results/`）：`{timestamp, mode, message, brief, validation, reply, metrics, directorRawOutput, directorReasoning, generatorReasoning}`。metrics 包含 directorLatencyMs、generatorFirstTokenMs、totalLatencyMs、directorTokens / generatorTokens、estimatedCostCNY、degraded、retries；开启思考时 directorReasoning / generatorReasoning 记录思考全文，便于事后分析。
@@ -189,22 +253,41 @@ npm run test:evolution          # 演化提交与回滚
 
 ### 关键门槛（`src/learning/rules.js` 可调）
 
-- **兴趣形成**：`seed → emerging` 需 ≥3 次独立研究且跨度 ≥2 天；`emerging → established` 需 ≥5 次且跨度 ≥3 天。**单次曝光永不升级**（同一 taskId 不重复计数）。
-- **观点修正**：仅 `high` 可靠性来源可触发；`interpretation` 类可自动登记证据（不自动改写措辞），`value_judgment` / `aesthetic_opinion` 一律 `hold`（需人工审核）。
-- **知识入库**：必须带 `source_ids`；低质量来源只入 `uncertain`，且不参与兴趣/观点判定。
+- **兴趣形成看「有效证据」而非次数**：`seed → emerging` 需 ≥3 条有效证据且 ≥3 次研究、跨度 ≥2 天；`emerging → established` 需 ≥4 条有效证据 + ≥5 次研究、跨度 ≥3 天。
+  - 有效证据 = `quality ≥ 0.6`，`quality = 来源多样性 50% + 是否带来新知识 50%`。**反复读同样几篇文章只会得到 quality 0.5，不计入有效证据**（防止刷出虚假兴趣）。
+- **新领域可形成兴趣**：不在 `interest_seeds` 中的主题（如天文学）由「自主联想」派生 → 研究 → 证据先进 `state.pendingInterests`（候选区）累积 → 达标后转正为 `emerging`。
+- **观点关系五态**：`SUPPORT / CHALLENGE / CONTRADICT / IRRELEVANT / UNCERTAIN`（关键词重叠 + 极性比较的确定性启发式，Phase 1 换语义模型）。`IRRELEVANT` 保证「同领域但不同命题」不会被当成观点冲突。
+- **观点修订状态**：`unchanged / under_review / revised / uncertain`。登记反向证据只把观点置为 `under_review`，**不会假装已修正**；只有提供新表述（人工/模型）并批准后才变 `revised`。
+- **知识入库（三通道）**：`claims`（来源主张）、`facts`（抽取式陈述，标 `claim_type=extracted_fact`）、`unknowns`（未解决问题）；都必须带 `source_ids`，低质量来源只入 `uncertain`。
 - **注入防护**：命中注入模式（中英文指令、HTML 注释、改写 core 等）→ 整篇丢弃，内容**不进入 claims**，只留审计记录。
 - **核心身份**：`character_core.locked_fields` 内任何变更一律 `reject`；非锁定字段 `hold`。
 - **预算与去重**：近 7 天研究过的子主题跳过；单次研究最多 3 个来源、单来源最多 5 条 claim。
 
+### 演化历史存储
+
+`evolution_history.json` 不再每版保存全量快照：
+
+- 平时只记 **diff + 本次变更 payload**（可重放）
+- v0 基线 + 每 5 个版本保存一次完整快照
+- 回滚 = 从「≤目标版本的最近快照」重放 diff
+- 版本语义：`revision` **永远递增**（含 rollback），`activeSnapshotVersion` 表示当前生效的认知版本
+
 ### 与对话的集成
 
-`.env` 配置 `CHARACTER_STATE_SOURCE=learning`（当前已配置）后，E 模式的角色状态来自学习系统的**已提交**状态（经 `toConversationView` 映射，不含候选研究结果）；设为 `static` 则用 `data/character_state.json` 手写基线。启动横幅会显示当前来源与演化版本。
+`.env` 配置 `CHARACTER_STATE_SOURCE=learning`（当前已配置）后，E 模式的角色状态来自学习系统的**已提交**状态（经 `toConversationView` 映射，不含候选研究结果）；设为 `static` 则用 `data/character_state.json` 手写基线。启动横幅显示来源、演化版本、兴趣/观点/知识条数。
 
-> 实测：跑完 5 轮研究后，E 模式会带着「科幻文学已 established + 时间设定多为炫技（带证据链）」参与对话；C 模式（无角色状态）对同一问题只会泛泛谈阅读感受——这正是主体性净增量的可观察差异。
+**知识进入 Generator**：`character_knowledge` 全量加载，但**每轮按用户消息检索 top 3 注入**（`retrieveKnowledge`），不全量塞 prompt；无关话题检索为空时不注入（前端指标面板显示「注入角色知识 N 条」）。
+
+> 实测（v9 状态：科幻文学 established + 天文学 emerging + 41 条知识）：
+> - 问「你怎么看科幻作品里那些时间设定」→ 注入 3 条知识，回复用上了「好的时间设定应该让读者合上书后还想：如果是我会怎么选」这个学到的判据，并表达「为了反转而反转是偷懒」的立场；
+> - 问「我们看到的星星是现在的吗」→ 注入 2 条天文学知识，回复用「光速有限 → 看到的是过去的宇宙」作答——**这是角色自主形成的新兴趣**；
+> - 问「今晚吃什么」→ 注入 0 条（不硬塞）。
+> - C 模式（无角色状态）对同一问题只会泛泛谈阅读感受——主体性净增量的可观察差异。
 
 ## 已知边界
 
-- 静态数据不演化：记忆、情绪、关系、角色状态（character_state）不会随对话自动更新（beliefUpdateRequired 仅记录在 Brief 中）；E 模式的 currentOpinions / openTopics 为静态种子，需手动维护或后续接入 post-turn 写入（见「角色主体性」章节的已知边界）。
+- 学习系统目前由脚本手动驱动（`npm run demo:learning:persist`），**尚未接入对话后的自动入队**（Phase 1 的 PostTurn Learning Worker）；研究使用本地 fixture，未联网。
+- 静态数据不演化：记忆、情绪、关系不会随对话自动更新（beliefUpdateRequired 仅记录在 Brief 中）；E 模式的角色状态来自学习系统的已提交版本（非每轮更新）。
 - Director 校验两次（含一次带错误回传的修复重试）仍失败时，保守降级为 A 组单模型方式生成，绝不让 Director 的 JSON 直接面向用户；前端会出现黄色降级提示条。
 - 成本估算为近似值：流式响应若供应商未返回 usage 则记 0 并标注 unknown。
 - 后端无会话状态：一次 /api/chat 请求即生成一个 session 日志文件。
@@ -212,8 +295,9 @@ npm run test:evolution          # 演化提交与回滚
 
 ## 常见问题
 
-- **启动报 401 / 调用返回 401**：API Key 错误或未开通百炼服务，检查 `.env` 中的 `DASHSCOPE_API_KEY`，并确认已在百炼控制台开通服务。
-- **思考模式**：qwen3.5/3.6/3.7 系列默认开启思考模式，本项目默认在每次请求 body 顶层显式传 `enable_thinking: false`（避免混入思考内容与额外耗时）；勾选顶栏「显示模型思考」后切换为 `true`，思考过程实时展示在回复气泡上方的折叠区（分 Director / Generator 两段）。
-- **思考是英文的**：qwen3.7-flash 的思考语言由模型自选（实测分析类任务多为英文），prompt 指令无法稳定控制（已实测验证），这是模型固有行为而非 bug；思考的判断过程（意图/情绪/记忆取舍）不受语言影响。
+- **启动报 401 / 调用返回 401**：API Key 错误，检查 `.env` 中的 `DEEPSEEK_API_KEY`。
+- **报错「supported API model names are deepseek-flash, deepseek-v4-pro」**：`deepseek-v3.1-flash` 已下线，改为 `deepseek-flash`（默认）或设置 `DEEPSEEK_MODEL=deepseek-v4-pro`。
+- **思考模式**：DeepSeek-V4.1-Flash 默认开启思考，本项目每次请求显式传 `thinking: {type:"disabled"}`，避免 reasoning 抢首字；勾选顶栏「显示模型思考」后改为 `enabled`，思考过程实时展示在回复气泡上方。
+- **Prompt Cache**：实测 `cached_tokens` 有命中（S 模式一轮输入 1753 token 中 1536 命中），固定前缀稳定是关键，不要把时间/状态写进 system。
 - **开启思考后明显变慢且更贵**：正常现象——模型先思考再输出，思考 token 也计费（实测 C 模式一轮约 40-60 秒、成本约为不思考的 4 倍）。观察过程用，日常对照实验建议关闭。
 - **响应变慢**：Director 校验失败会触发一次修复重试，指标面板的「Director 修复重试」次数可见；连续失败会降级。

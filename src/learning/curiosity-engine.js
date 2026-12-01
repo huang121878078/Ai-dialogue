@@ -31,6 +31,109 @@ function norm(value, ref) {
   return Math.min(1, value / ref);
 }
 
+/**
+ * 主题键（统一规范，修复「只有 topic 没有 subtopic 时匹配不上」的问题）：
+ *   topicKey('科幻文学', '时间') → '科幻文学 / 时间'
+ *   topicKey('科幻文学')          → '科幻文学'
+ * 注意：绝不返回带尾部 ' / ' 的字符串。
+ */
+export function topicKey(topic, subtopic) {
+  const t = String(topic ?? '').trim();
+  const s = String(subtopic ?? '').trim();
+  if (!t) return '';
+  return s ? `${t} / ${s}` : t;
+}
+
+/**
+ * 自主联想规则（Curiosity 的第三个来源：从已有知识/未解决问题发现新方向）。
+ * 说明：Phase 0 用关键词联想（可解释、可测）；Phase 1 可换成「由模型从 unknowns 提出新问题」。
+ * 这是「不依赖初始种子也能产生新兴趣」的关键机制——审查指出的核心缺口。
+ */
+const ASSOCIATION_RULES = [
+  {
+    pattern: /时间.*(方向|方向性|单向)|熵|不可逆/,
+    topics: [{ topic: '时间哲学', subtopic: '时间的方向性' }],
+    reason: '从「时间议题」联想到「时间是否有方向」这一哲学/物理交叉问题',
+  },
+  {
+    pattern: /宇宙|恒星|星系|光年|天体|引力/,
+    topics: [{ topic: '天文学', subtopic: '宇宙时间' }],
+    reason: '从「时间与尺度」联想到宇宙学中的时间问题',
+  },
+  {
+    pattern: /意识|自我|上传|复制/,
+    topics: [{ topic: '意识哲学', subtopic: '同一性' }],
+    reason: '从「意识议题」联想到「什么才算同一个人」的哲学问题',
+  },
+  {
+    pattern: /伦理|道德|该不该|应不应该/,
+    topics: [{ topic: '伦理学', subtopic: '技术伦理' }],
+    reason: '从技术设定联想到伦理判断问题',
+  },
+];
+
+/**
+ * 从未解决问题 / 研究摘要中做「自主联想」，派生**不在初始种子中**的新研究候选。
+ * @param {{
+ *   openQuestions: string[],
+ *   knownTopics: Set<string>,
+ *   lastResearchByKey: Map<string, string|null>,
+ *   now: string,
+ * }} params
+ * @returns {{tasks: Array<object>, skipped: Array<{topic: string, reason: string}>}}
+ */
+function deriveCandidates({ openQuestions, knownTopics, lastResearchByKey, now }) {
+  const tasks = [];
+  const skipped = [];
+  const seen = new Set();
+
+  for (const question of openQuestions) {
+    const text = String(question ?? '');
+    if (!text) continue;
+    for (const rule of ASSOCIATION_RULES) {
+      if (!rule.pattern.test(text)) continue;
+      for (const target of rule.topics) {
+        const key = topicKey(target.topic, target.subtopic);
+        if (seen.has(key)) continue;
+        seen.add(key);
+
+        // 已有同主题的研究/兴趣 → 不再重复派生（由常规通道处理）
+        if (knownTopics.has(target.topic)) {
+          skipped.push({ topic: key, reason: '已存在同主题的种子或兴趣，走常规通道' });
+          continue;
+        }
+        const lastAt = lastResearchByKey.get(key) ?? null;
+        if (lastAt) {
+          const days = daysBetween(lastAt, now);
+          if (days < 7) {
+            skipped.push({ topic: key, reason: `近 7 天内已研究过（${lastAt}）` });
+            continue;
+          }
+        }
+
+        tasks.push({
+          id: `task_derived_${target.topic}_${target.subtopic}`,
+          seedId: null,
+          source: 'derived',
+          topic: target.topic,
+          subtopic: target.subtopic,
+          reason: `自主联想：${rule.reason}（触发问题：${text.slice(0, 40)}）`,
+          priority: 0,
+          scores: {
+            relevance: 0.6, // 无种子匹配，但有明确问题驱动
+            curiosityPersistence: 0.3,
+            knowledgeGap: 1, // 全新领域，零知识
+            novelty: 1,
+            freshness: 1,
+          },
+          status: 'pending',
+        });
+      }
+    }
+  }
+  return { tasks, skipped };
+}
+
 /** 计算天数差（基于 ISO 日期字符串） */
 function daysBetween(a, b) {
   if (!a || !b) return Number.POSITIVE_INFINITY;
@@ -49,9 +152,9 @@ function collectRepeatedTopics(events) {
   const map = new Map();
   for (const e of Array.isArray(events) ? events : []) {
     if (!e || typeof e.text !== 'string') continue;
-    const topic = e.topic;
-    const subtopic = e.subtopic;
-    const key = [topic, subtopic].filter(Boolean).join(' / ');
+    // 统一用 topicKey：只有 topic 的事件 key 为 '科幻文学'（不带尾部 ' / '），
+    // 修复与 `repeated.get(`${seed.topic} / `)` 永不匹配的 bug
+    const key = topicKey(e.topic, e.subtopic);
     if (!key) continue;
     if (PRIVACY_PATTERNS.some((p) => p.test(e.text))) continue; // 隐私话题直接跳过
     const entry = map.get(key) ?? { count: 0, lastAt: null, texts: [] };
@@ -71,6 +174,7 @@ function collectRepeatedTopics(events) {
  *   conversationEvents?: Array<{topic?: string, subtopic?: string, text: string, at?: string}>,
  *   knowledgeBase?: {items?: Array<{topic: string, claim: string, status?: string}>},
  *   researchTasks?: Array<{id: string, topic?: string, subtopic?: string, status?: string, started_at?: string, finished_at?: string}>,
+ *   openQuestions?: string[]   // 未解决问题（Reflection 产出）：用于「自主联想」派生新领域候选
  *   now?: string,
  *   maxTasks?: number,
  * }} input
@@ -83,6 +187,7 @@ export function generateResearchCandidates({
   conversationEvents = [],
   knowledgeBase = { items: [] },
   researchTasks = [],
+  openQuestions = [],
   now = new Date().toISOString(),
   maxTasks = 5,
 } = {}) {
@@ -95,7 +200,7 @@ export function generateResearchCandidates({
   const lastResearchByKey = new Map();
   for (const t of researchTasks) {
     if (!t || t.status !== 'done') continue;
-    const key = [t.topic, t.subtopic].filter(Boolean).join(' / ');
+    const key = topicKey(t.topic, t.subtopic);
     const at = t.finished_at ?? t.started_at ?? null;
     const prev = lastResearchByKey.get(key);
     if (!prev || (at && at > prev)) lastResearchByKey.set(key, at);
@@ -111,8 +216,9 @@ export function generateResearchCandidates({
       : ['综述'];
 
     for (const subtopic of subtopics) {
-      const key = `${seed.topic} / ${subtopic}`;
-      const conv = repeated.get(key) ?? repeated.get(`${seed.topic} / `) ?? null;
+      const key = topicKey(seed.topic, subtopic);
+      // 先精确匹配「主题 / 子主题」，再回落到「主题」（只有 topic 的对话事件）
+      const conv = repeated.get(key) ?? repeated.get(topicKey(seed.topic)) ?? null;
 
       // ---- 硬约束 1：用户只提到一次且非种子主题 → 不生成（种子主题本身允许研究）
       // 种子主题天然允许研究（产品给定的探索方向），但需要 relevance 分支撑
@@ -175,6 +281,28 @@ export function generateResearchCandidates({
       });
     }
   }
+
+  // ============ 来源三：自主联想（从知识/未解决问题派生新领域，不依赖种子） ============
+  const knownTopics = new Set([
+    ...seeds.map((x) => x.topic),
+    ...interests.map((x) => x.topic),
+    ...knowledgeItems.map((x) => x.topic),
+    ...candidates.map((x) => x.topic),
+  ]);
+  const derived = deriveCandidates({ openQuestions, knownTopics, lastResearchByKey, now });
+  for (const t of derived.tasks) {
+    const base =
+      t.scores.relevance * CURIOSITY_WEIGHTS.relevance +
+      t.scores.curiosityPersistence * CURIOSITY_WEIGHTS.curiosityPersistence +
+      t.scores.knowledgeGap * CURIOSITY_WEIGHTS.knowledgeGap +
+      t.scores.novelty * CURIOSITY_WEIGHTS.novelty +
+      t.scores.freshness * CURIOSITY_WEIGHTS.freshness;
+    // 自主性加成 +0.05：这是角色从自己的研究里发现的问题（不是被给定的探索方向），
+    // 应优先于常规的种子探索——否则队列会被种子候选挤满，新领域永远轮不到
+    t.priority = round3(base + 0.05);
+  }
+  candidates.push(...derived.tasks);
+  for (const sk of derived.skipped) rejected.push(sk);
 
   candidates.sort((a, b) => b.priority - a.priority);
 

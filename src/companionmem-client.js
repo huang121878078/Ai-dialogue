@@ -123,9 +123,21 @@ export function createCompanionMemClient({ apiUrl, apiKey, agentId, writeEnabled
           return { memories: [], contextOverride: null };
         }
         const results = Array.isArray(json.data?.evidence?.results) ? json.data.evidence.results : [];
-        const memories = results
-          .filter((r) => r && typeof r.content === 'string' && r.content.trim().length > 0)
-          .map(toMemoryItem);
+        const valid = results.filter((r) => r && typeof r.content === 'string' && r.content.trim().length > 0);
+
+        // 防自反馈：助手自己的 L0 原始发言不进入事实候选。
+        // 原因：L0 记的是「我说过什么」，召回后模型会把自己上一轮的措辞（甚至错误，
+        // 如把 11:29 说成"十二点半"）当成既有事实继续沿用——自我一致性把错误固化。
+        // 只保留：用户发言、以及 L1 蒸馏（distill 后的归纳，已脱离原话）。
+        const withoutSelfL0 = valid.filter((r) => {
+          const isAssistant = /助手|assistant/i.test(String(r.person ?? ''));
+          const isL0 = String(r.layer ?? '').toLowerCase() === 'l0' || !r.layer;
+          return !(isAssistant && isL0);
+        });
+        // 全被过滤说明该设备只有助手自述记忆——此时保留原集合，避免完全失忆
+        const kept = withoutSelfL0.length > 0 ? withoutSelfL0 : valid;
+
+        const memories = kept.map(toMemoryItem);
         return { memories, contextOverride: toContextOverride(json.data.context) };
       } catch (err) {
         console.warn(`[companionmem] 召回请求失败：${err?.message ?? err}`);

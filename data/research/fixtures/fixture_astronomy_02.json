@@ -1,0 +1,12 @@
+{
+  "id": "fixture_astronomy_02",
+  "url": "https://example.net/light-time",
+  "title": "我们看到的星光有多旧",
+  "publisher": "示例科普（虚构）",
+  "published_at": "2026-10-26",
+  "source_type": "reputable_secondary",
+  "reliability": "high",
+  "topic": "天文学",
+  "subtopic": "光与时间",
+  "content": "文章指出，光速有限意味着我们看到的宇宙永远是过去的宇宙。作者认为，这一点让天文观测天然带有时间维度。文中举例，看到几十亿光年外的星系，就是看到几十亿年前的样子。至于宇宙早期的状态，仍有许多无法确认的细节。"
+}

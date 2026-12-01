@@ -3,6 +3,7 @@
  */
 
 import { readFile } from 'node:fs/promises';
+import { createControlStripper, parseReplyControl, splitSegments } from './reply-format.js';
 import { TEMPERATURES } from './model-client.js';
 
 /** 最近历史最多保留的轮数（一轮 = 用户+助手） */
@@ -135,13 +136,15 @@ export async function buildSingleModelMessages({ message, history, data, mode })
 
   const recent = takeRecentHistory(history);
   const user = [
-    buildTimeContext(),
-    '',
     '## 关于用户的记忆（只用这里提供的，不编造）',
     renderMemories(memories),
     '',
     '## 最近对话历史',
     renderHistory(recent),
+    '',
+    // 时钟放在最靠近用户消息的位置：模型对「生成点前的近场上下文」最敏感，
+    // 放最前面时经常被长历史稀释（实测出现过把 11:29 说成「十二点半」）
+    buildTimeContext(),
     '',
     '## 用户最新消息',
     message,
@@ -174,14 +177,62 @@ export async function buildFastPathMessages({ message, history, data }) {
     '## 本轮为快速通道',
     '本轮没有加载记忆资料（对话被路由层判定为简单交流）。自然回复即可；',
     '若用户问到过去的对话或共同记忆，坦诚说这一轮没带记忆，不要编造任何共同经历。',
+    '画像里的私事（宠物名/住处/家人/单位）不要主动提，用户没先说到就别拿来套近乎。',
   ].join('\n');
 
   const recent = takeRecentHistory(history);
   const user = [
+    '## 最近对话历史',
+    renderHistory(recent),
+    '',
     buildTimeContext(),
+    '',
+    '## 用户最新消息',
+    message,
+  ].join('\n');
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: user },
+  ];
+}
+
+/**
+ * Light Path 消息组装（R 模式轻通道）
+ *
+ * 与 cognitive 的差别：**没有 Director 的分析与策略**——模型自己判断情绪、自己决定用不用记忆。
+ * 这正是主流陪伴产品（无策略层）的真实形态，用来和 cognitive 做「策略到底值不值这些延迟」的对照。
+ * @param {{ message: string, history: Array<{role: string, content: string}>, data: object, memories?: Array<object> }} params
+ *   memories：本轮召回的候选记忆（缺省用静态 data.memories）
+ * @returns {Promise<Array<{role: string, content: string}>>}
+ */
+export async function buildLightPathMessages({ message, history, data, memories }) {
+  const system = [
+    await loadGeneratorPrompt('A'),
+    '',
+    '## 你的人格设定（persona）',
+    JSON.stringify(data.persona, null, 2),
+    '',
+    '## 关系状态',
+    JSON.stringify(data.relationship, null, 2),
+    '',
+    '## 本轮为轻通道',
+    '这一轮没有事前分析、没有策略建议——直接像朋友一样回。',
+    '对方什么情绪、要不要提记忆，你自己判断；判断不出来就顺着话接，不要硬分析。',
+    // 无 Director 时最容易出错的是「语义对不齐」：把陈述当提问、把 A 说成 B
+    '没有分析报告，就更要自己核对：对方这句话是在陈述、回答，还是在提问？他说的具体是什么？',
+    '**他说什么就先接什么**，别换成另一个东西，也别把他刚回答过的内容再当问题问一遍。',
+  ].join('\n');
+
+  const recent = takeRecentHistory(history);
+  const user = [
+    '## 关于用户的记忆（只用这里提供的，不编造；和当前话题无关就一句都别提）',
+    renderMemories(memories ?? data.memories),
     '',
     '## 最近对话历史',
     renderHistory(recent),
+    '',
+    buildTimeContext(),
     '',
     '## 用户最新消息',
     message,
@@ -232,6 +283,7 @@ export async function buildBriefDrivenMessages({
   mode,
   characterCore,
   characterState,
+  characterKnowledge = [],
 }) {
   const systemLines = [
     await loadGeneratorPrompt(mode),
@@ -264,8 +316,6 @@ export async function buildBriefDrivenMessages({
 
   const recent = takeRecentHistory(history);
   const userLines = [
-    buildTimeContext(),
-    '',
     '## 本轮参考资料（内部信息，供参考，不要直接复述字段名）',
     '',
     '### 已校验记忆（只使用这些，不编造共同经历）',
@@ -274,6 +324,18 @@ export async function buildBriefDrivenMessages({
     '### 本轮对话分析 Brief（策略是参考方案，不是逐字脚本）',
     JSON.stringify(briefForGenerator, null, 2),
   ];
+  // E 模式：本轮检索到的角色知识（来自 character_knowledge，已按话题筛选）
+  if (mode === 'E' && Array.isArray(characterKnowledge) && characterKnowledge.length > 0) {
+    userLines.push(
+      '',
+      '### 你自己研究过、知道的事（character_knowledge，按当前话题检索）',
+      characterKnowledge
+        .map((k) => `- [${k.topic}] ${k.claim}（置信 ${k.confidence ?? '未知'}）`)
+        .join('\n'),
+      '',
+      '这些是你通过学习积累的知识，可以自然引用；但不要说成"我在现实里经历过"，也不要编造来源。'
+    );
+  }
   // E 模式：角色动态状态放 user（本轮参考），并明确"这些是你自己的，不是用户的"
   if (mode === 'E' && characterState) {
     userLines.push(
@@ -285,7 +347,17 @@ export async function buildBriefDrivenMessages({
         '但不要为了显得有主见而硬塞——本轮不适合就什么都不说。'
     );
   }
-  userLines.push('', '## 最近对话历史', renderHistory(recent), '', '## 用户最新消息', message);
+  userLines.push(
+    '',
+    '## 最近对话历史',
+    renderHistory(recent),
+    '',
+    // 时钟贴近生成点（见 buildSingleModelMessages 的同类说明）
+    buildTimeContext(),
+    '',
+    '## 用户最新消息',
+    message
+  );
   const user = userLines.join('\n');
 
   return [
@@ -346,6 +418,10 @@ export async function runGenerator({
     // 最后一轮不再挂工具，强制模型直接作答（防不收敛）
     const roundTools = isFinalChance ? undefined : tools.length > 0 ? tools : undefined;
 
+    // 每轮独立的控制标记过滤器：把 <<emote:xxx>> 从流式增量里吞掉，
+    // 用户看到的文字始终干净（工具轮会清空 reply 重新生成，所以按轮创建）
+    const stripper = createControlStripper((text) => onDelta(text));
+
     const result = await client.streamChatCompletion({
       messages: effectiveMessages,
       temperature: TEMPERATURES.generator,
@@ -357,13 +433,14 @@ export async function runGenerator({
       label: round > 0 ? `工具轮 ${round + 1}` : undefined,
       onDelta: (text) => {
         reply += text;
-        onDelta(text);
+        stripper.push(text);
       },
       onReasoning: (text) => {
         reasoning += text;
         if (onReasoning) onReasoning(text);
       },
     });
+    stripper.flush(); // 放行尾部残留（被误判为半个标记的普通字符）
 
     // 累计 tokens（工具轮也计费）
     tokens.input += result.promptTokens;
@@ -404,8 +481,16 @@ export async function runGenerator({
     reply = '';
   }
 
+  // 结构化：把 raw 里的控制标记剥掉，得到干净正文 + 分段 + 情绪节拍
+  const { text: cleanReply, emote } = parseReplyControl(reply);
+  const segments = splitSegments(cleanReply);
+
   return {
-    reply,
+    reply: cleanReply,
+    /** 模型原始输出（含 <<emote:xxx>>，便于排查格式问题） */
+    rawReply: reply,
+    segments,
+    emote,
     reasoning,
     firstTokenMs,
     firstContentMs,

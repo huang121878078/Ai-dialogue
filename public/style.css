@@ -244,6 +244,40 @@ body {
   word-break: break-word;
 }
 
+/* 回复分段（气口）：每段一个段落，依次浮现——模拟真人连发的节奏 */
+.bubble .bubble-content .bubble-seg {
+  margin: 0 0 6px;
+  animation: seg-in 0.26s ease both;
+}
+
+.bubble .bubble-content .bubble-seg:last-of-type {
+  margin-bottom: 0;
+}
+
+@keyframes seg-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 情绪节拍徽标（非语言信号；语音产品里对应表情/语气，这里先可视化） */
+.bubble .bubble-emote {
+  display: inline-block;
+  margin-top: 7px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--primary-light);
+  color: var(--primary);
+  font-size: 11px;
+  line-height: 18px;
+  user-select: none;
+}
+
 /* 不完整回复提示（流中断时追加在助手气泡内） */
 .bubble .bubble-notice {
   margin-top: 6px;
@@ -270,6 +304,11 @@ body {
 .route-path.route-fast {
   background: #eaf3de;
   color: #27500a;
+}
+
+.route-path.route-light {
+  background: #f1ecfb;
+  color: #4b2d8f;
 }
 
 .route-path.route-cognitive {

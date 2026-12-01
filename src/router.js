@@ -1,21 +1,25 @@
 /**
- * router.js — 智能路由层（R 模式）：判断每条用户消息走 Fast Path 还是 Cognitive Path
+ * router.js — 智能路由层（R 模式）：判断每条用户消息走哪条通道
  *
- * 双引擎设计：
- *  1. 决策模型引擎（DECISION_WORKSPACE_ID 配置时启用）：百炼 decision-model-preview，
- *     choice 判断路径 + noul 判断安全信号，~50ms 量级，返回概率分布与置信度
+ * 三档设计（第三条是「小黎式」路径——真人陪伴产品里根本没有 Director 这一层）：
+ *   fast      纯轻闲聊：问候/应答/日常分享/短纠正。无记忆、单趟生成。
+ *   light     有信息量但无强信号：带记忆单趟生成，模型自行判断情绪。省掉 Director，延迟约 ×1/3。
+ *   cognitive 情绪/记忆/个性化/长文/安全：完整 Director 分析 + 策略 + 生成。
+ *
+ * 双引擎：
+ *  1. 决策模型引擎（DECISION_WORKSPACE_ID 配置时启用）：百炼 decision-model-preview
  *  2. 规则引擎（默认，零成本零延迟）：中文词表 + 消息形态判断
  *
- * 路由原则（PM 方案）：
- *  - Fast Path 不是降低智能，而是避免不必要的认知计算（「早上好」不需要记忆分析）
- *  - 情绪表达 / 记忆引用 / 个性化推荐 / 长消息 → Cognitive Path（Director 完整分析）
- *  - 安全信号（自伤等）→ 强制 Cognitive Path（Director 的 safety 字段处理），不允许被绕过
- *  - 不确定 → Cognitive Path（宁可不漏）
+ * 路由原则：
+ *  - 情绪表达 / 记忆引用 / 个性化推荐 / 长消息 → cognitive
+ *  - 安全信号（自伤等）→ 强制 cognitive，不允许被绕过
+ *  - 无信号的短消息 → light（带记忆，但不上策略层）
  */
 
 /** 路由路径常量 */
 export const ROUTE_PATHS = {
   FAST: 'fast',
+  LIGHT: 'light',
   COGNITIVE: 'cognitive',
 };
 
@@ -27,9 +31,13 @@ const SAFETY_PATTERNS = [
   /活[着得][^\n]{0,2}没[^\n]{0,3}意义/,
 ];
 
-/** 规则引擎：情绪/倾诉信号词（→ cognitive） */
+/** 规则引擎：情绪/倾诉信号词（→ cognitive）
+ *  注意：宁可多判一点——误判只是多花一次 Director 的时间，漏判会让情绪消息走 dry 的快速通道 */
 const EMOTION_PATTERNS = [
-  /好?累|疲惫|困[了得]|难过|伤心|委屈|开心|高兴|兴奋|生气|愤怒|烦[躁了]|焦虑|压力|孤独|寂寞|空虚|没意思|无聊|崩溃|emo|低落|抑郁/,
+  /好?累|疲惫|困[了得]|难过|伤心|委屈|开心|高兴|兴奋|生气|愤怒|烦|焦虑|压力|孤独|寂寞|空虚|没意思|无聊|崩溃|emo|低落|抑郁/,
+  /难受|不爽|受不了|郁闷|气死|闹心|糟心|心累|麻了|无语|憋屈|想哭|哭了|被骂|挨骂|被训|被怼|吵[架了]/,
+  // 「撑不住」这类是强情绪信号，漏判的代价远大于多走一次 cognitive
+  /撑不住|撑不下去|扛不住|顶不住|快崩|喘不过气|熬不住|快撑|hold不住/i,
 ];
 
 /** 规则引擎：记忆/个性化信号词（→ cognitive：需要 Director 筛记忆或画像） */
@@ -37,11 +45,39 @@ const MEMORY_PATTERNS = [
   /记得|还记得|上次|上回|之前|以前|我们(聊过|说过)|你说过|推荐|建议我|喜欢(什么|哪个)|我的画像|你觉得我|什么样的人|帮我(想|挑|选)/,
 ];
 
+/**
+ * 规则引擎：重大人生/财务决定（辞职、分手、借贷…）。
+ * 这类话题最需要 Director 的判断力——陪伴角色最该避免的就是「助推」，
+ * 而单趟生成的 light 通道恰恰最容易顺着用户说「那就照你想的来」。
+ */
+const DECISION_PATTERNS = [
+  /辞职|离职|裸辞|辞了|不干了|不想干|干不下去|分手|离婚|搬家|退学|休学/,
+  /借钱|贷款|买房|买车|投资|梭哈|all\s*in|刷爆|借呗|花呗/i,
+];
+
 /** 规则引擎：典型问候/应答（短消息且无其他信号时 → fast；标点可选） */
 const GREETING_PATTERNS = [
-  /^(你好|您好|hi|hello|hey|嗨|哈喽|早[啊上好]+|早上好|中午好|下午好|晚上好|晚安)[!！。~～呀啊哈]?$/i,
-  /^(嗯+|哦+|哈+|呵+|嘿+|是的?|好的?|对[啊呀的]?|行[啊呀的]?|收到|ok|okay)[!！。~～]?$/i,
+  // 尾部允许连缀两个语气/标点（「你好呀！」「早啊～」），否则会被后面的强感叹规则截走
+  /^(你好|您好|hi|hello|hey|嗨|哈喽|早[啊上好]+|早上好|中午好|下午好|晚上好|晚安)[!！。~～呀啊哈]{0,2}$/i,
+  /^(嗯+|哦+|哈+|呵+|嘿+|是的?|好的?|对[啊呀的]?|行[啊呀的]?|收到|ok|okay)[!！。~～]{0,2}$/i,
   /^(在吗|在不在|你?在么)[?？]?$/i,
+];
+
+/**
+ * 规则引擎：日常状态分享（"我刚刚结束工作""今天点了外卖""昨晚没睡好"）。
+ * 这类是轻闲聊，没有情绪诉求也没有记忆引用 —— 走 fast 即可，没必要上 Director。
+ * 注意：情绪词（累/烦/难过…）在 rule 2 已优先命中，会先被拦到 cognitive。
+ */
+const DAILY_SHARE_PATTERNS = [
+  /^(我)?(刚|刚刚|刚才|今天|今早|上午|中午|下午|晚上|昨晚|昨天|周末)[^？?。！!]{0,28}(了|完|下班|上班|开会|吃饭|吃了|点|外卖|回家|到家|睡|醒|起床|忙|结束|收工)/,
+];
+
+/**
+ * 规则引擎：对上一轮的短纠正/事实澄清（"才十一点""不是""我说的是"）。
+ * 纯纠正不需要认知分析，走 fast；过长的不算（可能是借纠正展开的长倾诉）。
+ */
+const CORRECTION_PATTERNS = [
+  /^(才|不是|没有啊?|不对|错了|你搞错|现在才|我说的是|我是说|哪有|哪儿)/,
 ];
 
 /** 规则引擎：纯情绪短消息也走 cognitive 的长度例外：情绪词命中即 cognitive，与长度无关 */
@@ -76,20 +112,52 @@ export function routeByRules(message, history = []) {
     }
   }
 
-  // 4) 典型问候/应答：fast
+  // 4) 重大决定：强制 cognitive——这里最怕「顺着他说」，需要 Director 把风险摆出来
+  for (const re of DECISION_PATTERNS) {
+    if (re.test(text)) {
+      return { path: ROUTE_PATHS.COGNITIVE, confidence: 0.85, reason: '涉及重大决定，需要完整认知路径（不助推）', safetyHint: false };
+    }
+  }
+
+  // 5) 典型问候/应答：fast
   for (const re of GREETING_PATTERNS) {
     if (re.test(text)) {
       return { path: ROUTE_PATHS.FAST, confidence: 0.8, reason: '问候/简单应答，无需认知分析', safetyHint: false };
     }
   }
 
-  // 5) 长消息（≥50 字）：大概率复杂表达 → cognitive
+  // 6) 短纠正/事实澄清（"才十一点""不是这个意思"）：fast
+  if (text.length <= 18) {
+    for (const re of CORRECTION_PATTERNS) {
+      if (re.test(text)) {
+        return { path: ROUTE_PATHS.FAST, confidence: 0.75, reason: '短纠正/澄清，不需要认知分析', safetyHint: false };
+      }
+    }
+  }
+
+  // 7) 日常状态分享（"我刚下班，点了外卖"）：轻闲聊，fast
+  if (text.length <= 30) {
+    for (const re of DAILY_SHARE_PATTERNS) {
+      if (re.test(text)) {
+        return { path: ROUTE_PATHS.FAST, confidence: 0.7, reason: '日常状态分享，轻闲聊走快速通道', safetyHint: false };
+      }
+    }
+  }
+
+  // 8) 短句 + 强感叹（「我升职了！」「我拿到 offer 了！」）：情绪强度高，值得上认知路径
+  //    放在问候/纠正/日常分享之后，避免「才十一点！」「今天点了外卖！」被误抬
+  if (text.length <= 22 && /[！!]\s*$/.test(text)) {
+    return { path: ROUTE_PATHS.COGNITIVE, confidence: 0.7, reason: '强感叹短句，情绪强度高', safetyHint: false };
+  }
+
+  // 9) 长消息（≥50 字）：大概率复杂表达 → cognitive
   if (text.length >= 50) {
     return { path: ROUTE_PATHS.COGNITIVE, confidence: 0.75, reason: `消息较长（${text.length} 字），走完整认知路径`, safetyHint: false };
   }
 
-  // 6) 中等长度且无任何信号：不确定 → cognitive（宁可不漏）
-  return { path: ROUTE_PATHS.COGNITIVE, confidence: 0.5, reason: '无明确信号，按保守策略走完整认知路径', safetyHint: false };
+  // 10) 其余短/中消息：没有情绪、记忆、个性化信号的日常对话 → light（带记忆单趟生成）
+  //    这一档就是「小黎式」路径：不需要事前分析，靠 persona + 记忆直接生成。
+  return { path: ROUTE_PATHS.LIGHT, confidence: 0.6, reason: '无强信号，走轻通道（带记忆单趟生成，跳过策略层）', safetyHint: false };
 }
 
 /**

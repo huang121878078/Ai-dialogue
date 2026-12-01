@@ -1,0 +1,12 @@
+{
+  "id": "fixture_scifi_thought_02",
+  "url": "https://example.net/scifi-premise",
+  "title": "一个设定撑起一部小说",
+  "publisher": "示例写作专栏（虚构）",
+  "published_at": "2026-10-29",
+  "source_type": "primary",
+  "reliability": "high",
+  "topic": "科幻文学",
+  "subtopic": "思想实验",
+  "content": "作者认为，一个足够锋利的前提可以撑起整部作品。文章指出，前提越简单，推演空间越大。文中提到，写作时最难的是克制——不要把设定解释得太满。"
+}

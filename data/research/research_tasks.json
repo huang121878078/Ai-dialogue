@@ -9,6 +9,69 @@
       "id": "demo_1793892934862",
       "status": "done",
       "note": "由 demo-learning 生成（Phase 0 演示）"
+    },
+    {
+      "id": "task_scifi_时间_01",
+      "topic": "科幻文学",
+      "subtopic": "时间",
+      "status": "done",
+      "finished_at": "2026-11-01T09:00:00+08:00"
+    },
+    {
+      "id": "task_scifi_意识_02",
+      "topic": "科幻文学",
+      "subtopic": "意识",
+      "status": "done",
+      "finished_at": "2026-11-03T09:00:00+08:00"
+    },
+    {
+      "id": "task_scifi_社会结构_03",
+      "topic": "科幻文学",
+      "subtopic": "社会结构",
+      "status": "done",
+      "finished_at": "2026-11-05T09:00:00+08:00"
+    },
+    {
+      "id": "task_scifi_思想实验_04",
+      "topic": "科幻文学",
+      "subtopic": "思想实验",
+      "status": "done",
+      "finished_at": "2026-11-07T09:00:00+08:00"
+    },
+    {
+      "id": "task_scifi_时间_05",
+      "topic": "科幻文学",
+      "subtopic": "时间",
+      "status": "done",
+      "finished_at": "2026-11-09T09:00:00+08:00"
+    },
+    {
+      "id": "task_time_philosophy_01",
+      "topic": "时间哲学",
+      "subtopic": "时间的方向性",
+      "status": "done",
+      "finished_at": "2026-11-10T09:00:00+08:00"
+    },
+    {
+      "id": "task_astronomy_恒星演化_1",
+      "topic": "天文学",
+      "subtopic": "恒星演化",
+      "status": "done",
+      "finished_at": "2026-11-11T09:00:00+08:00"
+    },
+    {
+      "id": "task_astronomy_光与时间_2",
+      "topic": "天文学",
+      "subtopic": "光与时间",
+      "status": "done",
+      "finished_at": "2026-11-13T09:00:00+08:00"
+    },
+    {
+      "id": "task_astronomy_宇宙时间_3",
+      "topic": "天文学",
+      "subtopic": "宇宙时间",
+      "status": "done",
+      "finished_at": "2026-11-15T09:00:00+08:00"
     }
   ]
 }

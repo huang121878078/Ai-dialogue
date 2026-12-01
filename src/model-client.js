@@ -1,21 +1,44 @@
 /**
- * model-client.js — qwen3.7-flash 模型客户端（原生 fetch，OpenAI 兼容模式）
+ * model-client.js — DeepSeek 模型客户端（原生 fetch，OpenAI 兼容模式）
  * 不引入任何 SDK；超时/重试/response_format 兼容回退均在此处理。
  * 每次调用可在服务端终端打印完整上下文与返回（见 console-logger.js，可用 LOG_MODEL_IO=off 关闭）。
+ *
+ * 模型名说明：用户最初指定 deepseek-v3.1-flash，但 https://api.deepseek.com/v1/models
+ * 与 /chat/completions 均明确拒绝该名称（当前只接受 deepseek-flash / deepseek-v4-pro）。
+ * 因此默认使用当前 Flash 型号 deepseek-flash（DeepSeek-V4.1-Flash-1017），
+ * 可通过 DEEPSEEK_MODEL 覆盖成未来指定的新名称。
  */
 
 import { logModelRequest, logModelResponse, logModelError } from './console-logger.js';
 
-/** 模型调用与成本配置（成本为北京区官方价，可在此修改） */
+const envNumber = (name, fallback) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+/** 模型调用与成本配置（价格按官方 off-peak 价约折算，可 env 覆盖） */
 export const MODEL_CONFIG = {
-  model: 'qwen3.7-flash',
-  endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
-  /** 单价：人民币 / 每百万 tokens */
-  priceCNY: { input: 0.2, output: 0.8 },
-  timeoutMs: 60_000,
+  model: process.env.DEEPSEEK_MODEL?.trim() || 'deepseek-flash',
+  endpoint: process.env.DEEPSEEK_BASE_URL?.trim()
+    ? `${process.env.DEEPSEEK_BASE_URL.trim().replace(/\/+$/, '')}/v1/chat/completions`
+    : 'https://api.deepseek.com/v1/chat/completions',
+  /** 单价：人民币 / 每百万 tokens（估算用；peak 时段约翻倍） */
+  priceCNY: {
+    input: envNumber('DEEPSEEK_PRICE_INPUT_CNY', 1.1),
+    output: envNumber('DEEPSEEK_PRICE_OUTPUT_CNY', 4.3),
+  },
+  timeoutMs: envNumber('MODEL_TIMEOUT_MS', 60_000),
   /** 网络级错误重试次数（非 2xx 不重试） */
   networkRetries: 1,
 };
+
+/**
+ * DeepSeek V4.x 默认开启思考（reasoning_content 先流式吐出，直接抬高首字延迟）。
+ * 实时 Generator 必须显式 disabled；后台 Director 同样关闭以控制成本。
+ * 仅当用户主动勾选「显示模型思考」时才 enabled。
+ * @param {boolean} enableThinking
+ */
+const thinkingParam = (enableThinking) => ({ type: enableThinking ? 'enabled' : 'disabled' });
 
 /** 各环节采样温度（可调） */
 export const TEMPERATURES = {
@@ -53,7 +76,7 @@ export class NetworkError extends Error {
  */
 export function createModelClient({ apiKey }) {
   if (!apiKey || typeof apiKey !== 'string') {
-    throw new Error('缺少 DASHSCOPE_API_KEY，无法创建模型客户端');
+    throw new Error('缺少 DEEPSEEK_API_KEY，无法创建模型客户端');
   }
 
   /**
@@ -171,14 +194,13 @@ export function createModelClient({ apiKey }) {
   }) {
     // 本次调用总耗时基准：从进入函数算起（回退时的失败等待也计入，反映真实终端体验）
     const callStartedAt = Date.now();
-    // enable_thinking 必须显式传：qwen3.5/3.6/3.7 系列默认开思考模式，
-    // 不需要思考时必须显式关闭（body 顶层参数，与 model 同级）
+    // DeepSeek-V4.1-Flash 默认开思考；必须显式 thinking.disabled，否则首字被 reasoning 拖慢
     const baseBody = {
       model: MODEL_CONFIG.model,
       messages,
       temperature: temperature ?? TEMPERATURES.director,
       stream: false,
-      enable_thinking: Boolean(enableThinking),
+      thinking: thinkingParam(enableThinking),
     };
 
     const chain = buildFormatChain({ baseBody, responseFormat, jsonSchema });
@@ -192,7 +214,7 @@ export function createModelClient({ apiKey }) {
         label,
         model: baseBody.model,
         temperature: baseBody.temperature,
-        enableThinking: baseBody.enable_thinking,
+        enableThinking: baseBody.thinking.type === 'enabled',
         stream: false,
         formatLabel: chain[i].label,
         messages,
@@ -231,6 +253,8 @@ export function createModelClient({ apiKey }) {
       reasoning: typeof reasoning === 'string' ? reasoning : '',
       promptTokens: json.usage?.prompt_tokens ?? 0,
       completionTokens: json.usage?.completion_tokens ?? 0,
+      cachedTokens:
+        json.usage?.prompt_cache_hit_tokens ?? json.usage?.prompt_tokens_details?.cached_tokens ?? 0,
     };
 
     // 非流式没有首个 token 时间，firstTokenMs 传 null（日志里自动省略该片段）
@@ -281,15 +305,13 @@ export function createModelClient({ apiKey }) {
       messages,
       temperature: temperature ?? TEMPERATURES.generator,
       stream: true,
-      enable_thinking: Boolean(enableThinking),
-      // 百炼联网搜索（旧方案，已被 function calling 工具模式替代为默认路径）：
-      // 仅当显式传入 enableSearch 且未挂 tools 时才走模型内置搜索（兼容保留）
-      enable_search: Boolean(enableSearch) && !Array.isArray(tools),
-      ...(Boolean(enableSearch) && !Array.isArray(tools) ? { search_options: { forced_search: true } } : {}),
-      // 百炼要求：流式响应要拿到 usage 必须显式开启 include_usage，
-      // 否则 tokens 恒为 0、成本无法估算
+      thinking: thinkingParam(enableThinking),
+      // OpenAI 兼容：显式要求最后一个 chunk 带 usage（DeepSeek 会返回 prompt_cache_hit_tokens）
       stream_options: { include_usage: true },
     };
+    // enableSearch 保留为旧调用签名的兼容参数；DeepSeek 侧联网走 tools 里的 web_search，
+    // 不再透传百炼专有的 enable_search / search_options 字段。
+    void enableSearch;
     // function calling 工具（OpenAI tools 格式）：模型按工具描述自主决定调用，
     // 流式响应中 tool_calls 以分片形式到达（delta.tool_calls[].function.arguments 逐段拼接）
     if (Array.isArray(tools) && tools.length > 0) {
@@ -310,8 +332,8 @@ export function createModelClient({ apiKey }) {
         label,
         model: baseBody.model,
         temperature: baseBody.temperature,
-        enableThinking: baseBody.enable_thinking,
-        enableSearch: baseBody.enable_search,
+        enableThinking: baseBody.thinking.type === 'enabled',
+        enableSearch: false,
         stream: true,
         formatLabel: chain[i].label,
         messages,
@@ -349,6 +371,7 @@ export function createModelClient({ apiKey }) {
     let firstContentMs = null;
     let promptTokens = 0;
     let completionTokens = 0;
+    let cachedTokens = 0;
     let usageKnown = false;
     let contentAll = '';
     let reasoningAll = '';
@@ -400,6 +423,8 @@ export function createModelClient({ apiKey }) {
       if (chunk.usage) {
         promptTokens = chunk.usage.prompt_tokens ?? 0;
         completionTokens = chunk.usage.completion_tokens ?? 0;
+        cachedTokens =
+          chunk.usage.prompt_cache_hit_tokens ?? chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
         usageKnown = true;
       }
     };
@@ -447,6 +472,7 @@ export function createModelClient({ apiKey }) {
       toolCalls: [...toolCallBuffers.values()].filter((t) => t.name),
       promptTokens,
       completionTokens,
+      cachedTokens,
       usageKnown,
       firstTokenMs,
       firstContentMs,

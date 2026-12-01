@@ -18,10 +18,17 @@ export const CURIOSITY_WEIGHTS = {
 
 /** 兴趣形成门槛（文档 4.5「建议初始门槛」，此处量化） */
 export const INTEREST_THRESHOLDS = {
-  /** seed → emerging：至少 3 次独立研究任务，且时间跨度 >= 2 天 */
-  emerging: { minResearchTasks: 3, minSpanDays: 2 },
-  /** emerging → established：至少 5 次独立研究任务，且时间跨度 >= 3 天 */
-  established: { minResearchTasks: 5, minSpanDays: 3 },
+  /**
+   * seed → emerging：至少 3 条**有效证据**，且时间跨度 >= 2 天。
+   * 「有效证据」= 研究质量 quality >= evidenceQualityGate 的任务：
+   *   quality = 来源多样性 50% + 是否带来新知识 50%
+   * 目的：重复读同样几篇资料不能算多次独立学习（审查指出的"虚假兴趣"问题）。
+   */
+  emerging: { minEffectiveEvidence: 3, minResearchTasks: 3, minSpanDays: 2 },
+  /** emerging → established：至少 4 条有效证据 + 累计至少 5 次研究尝试，跨度 >= 3 天 */
+  established: { minEffectiveEvidence: 4, minResearchTasks: 5, minSpanDays: 3 },
+  /** 单次证据被计入「有效」的最低质量分 */
+  evidenceQualityGate: 0.6,
   /** confidence 增长：每次有效证据 +0.1，上限 0.95 */
   confidenceStep: 0.1,
   confidenceCap: 0.95,
@@ -63,7 +70,7 @@ export const CLAIM_MARKERS = [
 ];
 
 /** 未知/不确定标记：含这些词的句子归入 unknowns 而不是 facts */
-export const UNCERTAIN_MARKERS = ['可能', '或许', '尚不清楚', '无法确认', '有待', '推测'];
+export const UNCERTAIN_MARKERS = ['可能', '或许', '尚不清楚', '尚无定论', '无法确认', '有待', '推测', '存疑', '没有定论'];
 
 /** 演化裁决结果 */
 export const VERDICTS = {

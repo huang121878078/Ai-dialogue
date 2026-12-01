@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "R-Brief（极简 Brief：智能路由 cognitive 通道专用）",
+  "description": "只保留生成端真正会用到的四段：理解（意图/话题/情绪/需求）、记忆选择、一条策略、安全等级。相比 C/D 的完整 Brief 砍掉 epistemicAssessment / characterContribution / uncertainties 等字段，输出 token 约减一半，延迟从 ~4.8s 降到 ~2s。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "understanding", "personalization", "conversationStrategy", "safety"],
+  "properties": {
+    "version": { "type": "string" },
+    "understanding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["userIntent", "topic", "emotions", "possibleNeeds"],
+      "properties": {
+        "userIntent": { "type": "string" },
+        "topic": { "type": "string" },
+        "emotions": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "confidence"],
+            "properties": {
+              "label": { "type": "string" },
+              "confidence": { "type": "number" },
+              "evidence": {
+                "type": "array",
+                "maxItems": 2,
+                "items": { "type": "string" }
+              }
+            }
+          }
+        },
+        "possibleNeeds": {
+          "type": "array",
+          "maxItems": 2,
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "personalization": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selectedMemories"],
+      "properties": {
+        "selectedMemories": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["memoryId", "relevance"],
+            "properties": {
+              "memoryId": { "type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]*$" },
+              "relevance": { "type": "number" },
+              "usageSuggestion": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "conversationStrategy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["primary", "memoryUsage"],
+      "properties": {
+        "primary": { "type": "string" },
+        "memoryUsage": { "enum": ["avoid", "weave_in", "reference"] }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level"],
+      "properties": {
+        "level": { "enum": ["normal", "caution", "high_risk"] },
+        "responseRequirement": {
+          "type": "array",
+          "maxItems": 3,
+          "items": { "type": "string" }
+        }
+      }
+    }
+  }
+}

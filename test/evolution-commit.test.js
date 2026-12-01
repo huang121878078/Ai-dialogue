@@ -45,7 +45,11 @@ test('提交推进版本号并记录 diff 与快照', () => {
   assert.equal(out.history.entries.length, 1);
   assert.ok(out.diff.some((d) => d.type === 'interest' && d.op === 'status' && d.after === 'emerging'));
   assert.ok(out.diff.some((d) => d.type === 'knowledge' && d.op === 'add'));
-  assert.ok(out.entry.beforeSnapshot && out.entry.afterSnapshot);
+  // 新存储策略：diff + payload（可重放）+ v0 基线快照（不再每版存全量快照）
+  assert.ok(Array.isArray(out.entry.payload.knowledgeAdded));
+  assert.ok(out.history.snapshots['0'], '应保存 v0 基线快照供回滚');
+  assert.ok(Number.isFinite(out.history.revision) && out.history.revision >= 1, 'revision 单调递增');
+  assert.equal(out.history.activeSnapshotVersion, 1);
   assert.equal(out.state.interests[0].status, 'emerging');
 });
 

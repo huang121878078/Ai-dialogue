@@ -92,18 +92,73 @@ export function assertShape(obj, keys, label) {
   }
 }
 
+/** 中文停用词（仅用于关键词匹配） */
+const STOP_WORDS = new Set([
+  '的', '了', '是', '在', '我', '你', '他', '她', '它', '们', '这', '那', '有', '和', '与', '就',
+  '都', '也', '说', '很', '更', '最', '不', '要', '会', '能', '可以', '一个', '一种', '自己',
+  '什么', '怎么', '因为', '所以', '但是', '而且', '如果', '虽然',
+]);
+
+/** 提取实词（2 字滑窗近似，避免引入分词依赖） */
+function keywordsOf(text) {
+  const s = String(text ?? '').replace(/[^\u4e00-\u9fa5a-zA-Z0-9]/g, ' ');
+  const words = new Set();
+  for (const chunk of s.split(/\s+/)) {
+    if (!chunk) continue;
+    if (chunk.length <= 4 && chunk.length >= 2 && !STOP_WORDS.has(chunk)) words.add(chunk);
+    for (let i = 0; i + 2 <= chunk.length; i++) {
+      const w = chunk.slice(i, i + 2);
+      if (!STOP_WORDS.has(w)) words.add(w);
+    }
+  }
+  return words;
+}
+
+/**
+ * 按当前话题检索角色知识（供 Generator 注入，不全量塞 prompt）
+ * 评分：话题关键词与 claim 的关键词重叠率 + 置信度微调
+ * @param {Array<{claim: string, topic: string, status?: string, confidence?: number}>} items
+ * @param {string} query 用户当前消息或话题
+ * @param {{limit?: number, minScore?: number}} [options]
+ * @returns {Array<object>} 命中的知识条目（按分数降序）
+ */
+export function retrieveKnowledge(items, query, { limit = 3, minScore = 0.08 } = {}) {
+  const list = Array.isArray(items) ? items.filter((k) => k && k.status !== 'retracted') : [];
+  if (list.length === 0) return [];
+  const qKws = keywordsOf(query);
+  if (qKws.size === 0) return [];
+
+  const scored = [];
+  for (const item of list) {
+    const text = `${item.topic ?? ''} ${item.claim ?? ''}`;
+    const kKws = keywordsOf(text);
+    if (kKws.size === 0) continue;
+    let hit = 0;
+    for (const w of qKws) if (kKws.has(w)) hit += 1;
+    const overlap = hit / Math.min(qKws.size, kKws.size);
+    const conf = Number.isFinite(item.confidence) ? item.confidence : 0.6;
+    const score = overlap + conf * 0.05;
+    if (overlap >= minScore) scored.push({ item, score, overlap });
+  }
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((s) => ({ ...s.item, _score: Math.round(s.score * 1000) / 1000 }));
+}
+
 /**
  * 把学习版状态映射为对话侧（E 模式）的 character_state 视图。
  * 映射规则：
- *  - interests（status != seed，或 confidence >= 0.5）→ currentInterests（口语化描述）
- *  - beliefs（status=active）→ currentOpinions（保留 stance/reason/confidence/strength 语义）
+ *  - interests（emerging/established 或 confidence >= 0.5）→ currentInterests
+ *  - beliefs（status=active）→ currentOpinions（revision_status 决定「是否真的修正过」，
+ *    不再用 revision_history.length 判断——登记证据 ≠ 修正观点）
  *  - open_topics（status=pending）→ openTopics
- * 说明：只映射「已提交/已审核」的数据，候选区（candidates）不进入对话视图（文档 2.4）。
+ *  - knowledge（传入时）→ knowledgeDigest（按 topic 聚合的条数摘要；具体内容由运行时检索注入）
+ * 说明：只映射「已提交/已审核」的数据，候选区不进入对话视图（文档 2.4）。
  * @param {object} state
  * @param {object} beliefsDoc
- * @returns {{initiative: string, currentInterests: string[], currentOpinions: Array<object>, openTopics: Array<object>, recentContributions: string[]}}
+ * @param {object} [knowledgeDoc]
+ * @returns {{initiative, currentInterests, currentOpinions, openTopics, recentContributions, knowledgeDigest}}
  */
-export function toConversationView(state, beliefsDoc) {
+export function toConversationView(state, beliefsDoc, knowledgeDoc = { items: [] }) {
   const activeInterests = (state.interests ?? []).filter(
     (i) => i.status === 'emerging' || i.status === 'established' || (i.confidence ?? 0) >= 0.5
   );
@@ -114,14 +169,31 @@ export function toConversationView(state, beliefsDoc) {
 
   const currentOpinions = (beliefsDoc.beliefs ?? [])
     .filter((b) => b.status === 'active')
-    .map((b) => ({
-      id: b.id,
-      topic: b.topic,
-      stance: b.statement,
-      reason: (b.revision_history ?? []).length > 0 ? '依据新证据修正过' : '基于已有认知与审美判断',
-      confidence: b.confidence ?? 0.6,
-      strength: b.confidence >= 0.75 ? 'strong' : 'lean',
-    }));
+    .map((b) => {
+      const status = b.revision_status ?? 'unchanged';
+      let reason = '基于已有认知与审美判断';
+      if (status === 'revised') reason = '观点已依据新证据修正';
+      else if (status === 'under_review') reason = '有新证据与这一观点存在张力，仍在评估';
+      else if (status === 'uncertain') reason = '目前不太确定，倾向于保留判断';
+      return {
+        id: b.id,
+        topic: b.topic,
+        stance: b.statement,
+        reason,
+        confidence: b.confidence ?? 0.6,
+        strength: b.confidence >= 0.75 ? 'strong' : 'lean',
+        revisionStatus: status,
+      };
+    });
+
+  // 知识摘要（按 topic 聚合；具体条目由 retrieveKnowledge 在每轮按话题检索）
+  const digest = new Map();
+  for (const k of knowledgeDoc.items ?? []) {
+    if (k.status === 'retracted') continue;
+    const t = k.topic ?? '其他';
+    digest.set(t, (digest.get(t) ?? 0) + 1);
+  }
+  const knowledgeDigest = [...digest.entries()].map(([topic, count]) => ({ topic, count }));
 
   return {
     initiative: state.initiative ?? 'moderate',
@@ -129,6 +201,7 @@ export function toConversationView(state, beliefsDoc) {
     currentOpinions,
     openTopics: (state.open_topics ?? []).filter((t) => t.status === 'pending'),
     recentContributions: state.recent_contributions ?? [],
+    knowledgeDigest,
   };
 }
 

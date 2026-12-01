@@ -54,7 +54,7 @@ test('单次研究不形成兴趣（仍是 seed）', () => {
   });
   const decision = ev.decisions.find((d) => d.type === 'interest');
   assert.equal(decision.verdict, 'hold');
-  assert.match(decision.reason, /需 ≥3 次且 ≥2 天/);
+  assert.match(decision.reason, /需 ≥3 条有效/);
   // 证据仍应落库以便累积
   const upd = ev.approved.interestUpdates.find((u) => u.id === 'interest_scifi');
   assert.equal(upd.status, 'seed');
@@ -98,7 +98,7 @@ test('5 次跨 3 天研究 → 升级 established（跳过中间等级）', () =
   });
   const decision = ev.decisions.find((d) => d.type === 'interest' && d.to);
   assert.equal(decision.to, 'established');
-  assert.match(decision.reason, /5 次独立研究/);
+  assert.match(decision.reason, /有效证据 \d+ 条/);
 });
 
 test('同一 taskId 的多条证据只计一次（防重复刷数）', () => {
@@ -116,7 +116,7 @@ test('同一 taskId 的多条证据只计一次（防重复刷数）', () => {
   });
   const decision = ev.decisions.find((d) => d.type === 'interest');
   assert.equal(decision.verdict, 'hold');
-  assert.match(decision.reason, /1 次研究/);
+  assert.match(decision.reason, /共 1 次研究/);
 });
 
 test('已达 emerging 后继续研究：保持状态但 confidence 提升', () => {

@@ -4,7 +4,7 @@
  */
 
 const state = {
-  /** @type {'A'|'B'|'C'|'D'} 当前实验模式 */
+  /** @type {'A'|'B'|'C'|'D'|'E'|'R'|'S'} 当前实验模式 */
   mode: 'A',
   /** @type {Array<{role: string, content: string}>} 会话历史（后端无状态，由前端维护） */
   history: [],
@@ -223,6 +223,36 @@ function renderAnalysis(payload) {
   }
 }
 
+/**
+ * 用 segments 重排气泡内容：每段一个 <p> 依次浮现，末尾贴情绪节拍。
+ * 流式阶段显示的是纯文本（保证首字延迟），这里是「定型」——不改文字，只加气口与非语言节拍。
+ * @param {HTMLElement} contentEl 气泡内容节点
+ * @param {string[]|undefined} segments 后端切好的分段
+ * @param {string} fallbackText 没有 segments 时的兜底文本
+ * @param {{label: string, emoji: string}|null|undefined} emoteMeta 情绪节拍
+ */
+function renderSegmentedReply(contentEl, segments, fallbackText, emoteMeta) {
+  if (!contentEl) return;
+  const list = Array.isArray(segments) && segments.length > 0 ? segments : null;
+  if (!list && !emoteMeta) return;
+  const parts = list ?? [fallbackText];
+  contentEl.innerHTML = '';
+  parts.forEach((seg, i) => {
+    const p = document.createElement('p');
+    p.className = 'bubble-seg';
+    p.style.animationDelay = `${i * 120}ms`;
+    p.textContent = seg;
+    contentEl.appendChild(p);
+  });
+  if (emoteMeta && typeof emoteMeta === 'object' && emoteMeta.label) {
+    const badge = document.createElement('span');
+    badge.className = 'bubble-emote';
+    badge.title = `情绪节拍：${emoteMeta.label}`;
+    badge.textContent = `${emoteMeta.emoji} ${emoteMeta.label}`;
+    contentEl.appendChild(badge);
+  }
+}
+
 /** 渲染路由决策卡片（R 模式 route 事件；其他模式隐藏） */
 function renderRoute(data) {
   const card = $('route-card');
@@ -236,11 +266,17 @@ function renderRoute(data) {
   // R 模式激活分析面板
   $('analysis-placeholder').classList.add('hidden');
   $('analysis-content').classList.remove('hidden');
-  const pathText = data.path === 'fast' ? 'Fast Path · Generator 直答' : 'Cognitive Path · 完整双模型';
+  const PATH_META = {
+    fast: { text: 'Fast Path · Generator 直答', cls: 'route-fast' },
+    light: { text: 'Light Path · 带记忆单趟生成（无策略层）', cls: 'route-light' },
+    cognitive: { text: 'Cognitive Path · 完整双模型', cls: 'route-cognitive' },
+  };
+  const meta = PATH_META[data.path] ?? PATH_META.cognitive;
+  const pathText = meta.text;
   const engineText = data.engine === 'decision-model' ? '百炼决策模型' : '规则引擎';
   const conf = Number.isFinite(data.confidence) ? Number(data.confidence).toFixed(2) : '—';
   detail.innerHTML = `
-    <div><span class="route-path ${data.path === 'fast' ? 'route-fast' : 'route-cognitive'}">${escapeHtml(pathText)}</span>
+    <div><span class="route-path ${meta.cls}">${escapeHtml(pathText)}</span>
     <span class="memory-rel">置信度 ${conf} · ${escapeHtml(engineText)} · ${data.latencyMs ?? 0} ms${data.fallback ? ' · <b>决策模型降级</b>' : ''}</span></div>
     <div class="muted small">${escapeHtml(data.reason ?? '')}</div>
     ${data.safetyHint ? '<div class="route-safety">⚠ 安全信号：已强制走完整认知路径</div>' : ''}`;
@@ -252,6 +288,15 @@ function renderRoute(data) {
     $('validation-detail').textContent = '';
     $('memory-cards').innerHTML = '<div class="muted small">（Fast Path 不加载记忆资料）</div>';
     $('brief-json').textContent = '（Fast Path：路由判定为简单对话，跳过 Director 分析与记忆筛选）';
+    $('degraded-banner').classList.add('hidden');
+  }
+  // Light Path：带记忆但无 Brief
+  if (data.path === 'light') {
+    const badge = $('validation-badge');
+    badge.className = 'badge skip';
+    badge.textContent = 'Light Path · 无 Director';
+    $('validation-detail').textContent = '';
+    $('brief-json').textContent = '（Light Path：带记忆单趟生成，模型自行判断情绪与记忆取舍，无 Brief）';
     $('degraded-banner').classList.add('hidden');
   }
 }
@@ -275,8 +320,20 @@ function renderMetrics(metrics) {
     firstToken !== firstContent;
   const rows = [
     ['实验模式', metrics.mode],
+    metrics.mode === 'S'
+      ? ['实时模型调用', `${metrics.llmCalls ?? 1} 次（Director 异步，不在首字链路）`]
+      : null,
+    metrics.mode === 'S'
+      ? ['模型 TTFT / 端到端首字', `${metrics.modelTTFTMs ?? '—'} ms / ${metrics.e2eTTFTMs ?? '—'} ms`]
+      : null,
+    metrics.mode === 'S'
+      ? ['上下文组装', `${metrics.contextAssemblerMs ?? 0} ms`]
+      : null,
+    metrics.mode === 'S'
+      ? ['Prompt Cache 命中', `${metrics.cachedTokens ?? 0} tokens`]
+      : null,
     metrics.routerLatencyMs != null
-      ? ['路由', `${metrics.routerPath === 'fast' ? 'Fast Path' : 'Cognitive Path'} · ${metrics.routerEngine === 'decision-model' ? '决策模型' : '规则引擎'} · ${metrics.routerLatencyMs} ms`]
+      ? ['路由', `${({ fast: 'Fast Path', light: 'Light Path', cognitive: 'Cognitive Path' })[metrics.routerPath] ?? metrics.routerPath} · ${metrics.routerEngine === 'decision-model' ? '决策模型' : '规则引擎'} · ${metrics.routerLatencyMs} ms`]
       : null,
     ['Director 耗时', `${metrics.directorLatencyMs ?? 0} ms`],
     hasThinking
@@ -290,8 +347,26 @@ function renderMetrics(metrics) {
     metrics.characterHasContribution != null
       ? ['角色贡献', `${metrics.characterHasContribution ? '有' : '无'} · ${metrics.characterMove ?? 'none'} · 强度 ${metrics.characterStrength ?? 'none'} · 主动度 ${metrics.characterInitiative ?? '—'}${metrics.characterTopic ? ` · ${metrics.characterTopic}` : ''}`]
       : null,
+    // E 模式：本轮按话题检索注入的角色知识条数（0 = 未硬塞）
+    metrics.characterKnowledgeUsed != null && metrics.mode === 'E'
+      ? ['注入角色知识', `${metrics.characterKnowledgeUsed} 条`]
+      : null,
     ['Director 修复重试', `${metrics.retries ?? 0} 次`],
     ['降级', metrics.degraded ? '是（已降级为单模型）' : '否'],
+    // 回复质量自检（确定性）：字数 / 时间是否与系统时钟一致 / 与上一轮的逐字重复
+    metrics.replyChars
+      ? ['回复字数', `${metrics.replyChars} 字${metrics.replyChars > 90 ? '（偏长，建议 ≤45）' : ''}`]
+      : null,
+    metrics.timeConsistency && metrics.timeConsistency !== 'n/a'
+      ? ['时间一致', metrics.timeConsistency === 'ok' ? '是' : '否（回复中的钟点与系统时钟不符）']
+      : null,
+    metrics.replyRepeatChars
+      ? ['与上轮重复', `${metrics.replyRepeatChars} 字${metrics.replyRepeatChars >= 12 ? '（疑似模板复用）' : ''}`]
+      : null,
+    // 回复形态：分段气口 + 情绪节拍（语音产品的第一性结构）
+    metrics.segmentCount
+      ? ['回复形态', `${metrics.segmentCount} 段${metrics.emote ? ` · 情绪 ${metrics.emote}` : ' · 无情绪标记'}`]
+      : null,
   ].filter(Boolean);
 
   const table = $('metrics-table');
@@ -391,6 +466,38 @@ $('memory-reset-btn').addEventListener('click', async () => {
   }
 });
 
+// ---------- S 模式：持续状态面板 ----------
+
+/** 从服务端读取异步 Director 已提交的持续状态 */
+async function refreshStatesPanel() {
+  const target = $('states-content');
+  if (!target) return;
+  try {
+    const res = await fetch('/api/states?userId=default');
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const states = Array.isArray(data.states) ? data.states : [];
+    if (states.length === 0) {
+      target.innerHTML = '<div class="muted small">暂无活跃状态。试试说「我感冒了」，等 1–2 秒后刷新。</div>';
+      return;
+    }
+    target.innerHTML = `
+      <div class="muted small" style="margin-bottom:8px">状态版本 v${data.version ?? 0} · ${states.length} 条活跃</div>
+      ${states.map((s) => `
+        <details class="state-item">
+          <summary>${escapeHtml(s.category)} / ${escapeHtml(s.key)} · ${escapeHtml(s.status)}</summary>
+          <div class="muted small">
+            <div>${escapeHtml(s.value)}</div>
+            <div>置信度 ${s.confidence ?? '—'} · 版本 v${s.version ?? 1} · 来源 turn ${escapeHtml(s.source?.turnId ?? '—')} seq ${s.source?.sequence ?? '—'}</div>
+            <div>更新于 ${escapeHtml(s.updatedAt ?? '—')}</div>
+          </div>
+        </details>`).join('')}
+    `;
+  } catch (err) {
+    target.innerHTML = `<div class="muted small">读取状态失败：${escapeHtml(err.message)}</div>`;
+  }
+}
+
 // ---------- 发送与 SSE 解析 ----------
 
 /** 设置发送中的禁用状态 */
@@ -425,6 +532,20 @@ async function sendMessage() {
   /** 逐事件分发 */
   const handleEvent = (event, data) => {
     switch (event) {
+      case 'message_start': {
+        // S 模式：展示本轮不可变上下文快照
+        $('analysis-content').classList.remove('hidden');
+        $('analysis-placeholder').classList.add('hidden');
+        $('brief-json').innerHTML = highlightJson(data.snapshot ?? {});
+        $('validation-badge').textContent = 'S · 单模型实时';
+        $('memory-cards').innerHTML = `<div class="muted small">活跃状态 ${data.snapshot?.activeStates ?? 0} 条；Director 在回复完成后异步分析</div>`;
+        break;
+      }
+      case 'state_update': {
+        // 若连接仍开着（服务端在 done 后立即结束流，通常收不到），顺手刷新
+        refreshStatesPanel();
+        break;
+      }
       case 'route': {
         // R 模式路由决策：显示在分析面板顶部
         renderRoute(data);
@@ -501,7 +622,15 @@ async function sendMessage() {
       }
       case 'done': {
         receivedDone = true;
+        // 流式阶段是纯文本，结束后按 segments 重排（气口），并贴上情绪节拍
+        // 注意：emote 是键名（字符串），emoteMeta 才是 {label, emoji}
+        renderSegmentedReply(contentEl, data.segments, reply, data.emoteMeta);
         renderMetrics(data.metrics ?? {});
+        if (state.mode === 'S') {
+          // 后台 Director 在 done 之后才跑，等它一会儿再读状态
+          setTimeout(refreshStatesPanel, 1200);
+          setTimeout(refreshStatesPanel, 3000);
+        }
         break;
       }
       case 'error': {
@@ -656,7 +785,7 @@ async function loadRuntimeStatus() {
 }
 
 (async function init() {
-  await Promise.all([loadDataPanel(), loadRuntimeStatus()]);
+  await Promise.all([loadDataPanel(), loadRuntimeStatus(), refreshStatesPanel()]);
   // 数据面板加载完即允许输入（模型调用在发送时才发生）
   inputEl.disabled = false;
   sendBtnEl.disabled = false;

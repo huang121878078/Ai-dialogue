@@ -8,14 +8,23 @@ import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import 'dotenv/config';
-import { createModelClient } from './model-client.js';
+import { createModelClient, MODEL_CONFIG } from './model-client.js';
 import { runTurn } from './orchestrator.js';
 import { createMem0Client } from './mem0-client.js';
 import { createCompanionMemClient } from './companionmem-client.js';
-import { toConversationView } from './learning/store.js';
+import { createNebulaClient } from './nebula-client.js';
+import { toConversationView, retrieveKnowledge } from './learning/store.js';
+import { createStateManager } from './state-manager.js';
+import { createAsyncDirector } from './async-director.js';
+
+/** S 模式（低延迟新架构）的持续状态与异步 Director */
+let globalStateManager = null;
+let globalDirector = null;
 
 let globalMem0Client = null;
 let globalCompanionMemClient = null;
+/** Nebula Memory 本地引擎客户端（零依赖四臂召回；MEMORY_SOURCE=nebula 时启用） */
+let globalNebulaClient = null;
 /** 当前 CompanionMem 生效的 agentId（reset 接口校验用） */
 let globalCmAgentId = null;
 
@@ -50,11 +59,11 @@ const MIME_TYPES = {
 
 /** 启动即校验 API Key（缺失直接报清晰错误退出） */
 function assertApiKey() {
-  if (!process.env.DASHSCOPE_API_KEY) {
+  if (!process.env.DEEPSEEK_API_KEY) {
     console.error(
       [
-        '[启动失败] 缺少 DASHSCOPE_API_KEY。',
-        '请复制 .env.example 为 .env，并填入百炼控制台（https://bailian.console.aliyun.com）获取的 API Key。',
+        '[启动失败] 缺少 DEEPSEEK_API_KEY。',
+        '请复制 .env.example 为 .env，填入 https://platform.deepseek.com 创建的 API Key。',
       ].join('\n')
     );
     process.exit(1);
@@ -82,12 +91,15 @@ async function loadStaticData() {
   //  learning      ：data/character/ 下学习系统已提交的状态（version > 0 时生效），
   //                  经 toConversationView 映射（只暴露已审核状态，不含候选研究结果）
   let effectiveCharacterState = characterState;
+  let characterKnowledge = { items: [] };
   const stateSource = (process.env.CHARACTER_STATE_SOURCE ?? 'static').trim().toLowerCase();
   if (stateSource === 'learning') {
     try {
       const learningState = await readJson('character/character_state.json');
       const learningBeliefs = await readJson('character/character_beliefs.json');
-      const view = toConversationView(learningState, learningBeliefs);
+      // 角色知识：全量加载（数量小），每轮由 retrieveKnowledge 按话题检索后再注入 Generator
+      characterKnowledge = await readJson('character/character_knowledge.json');
+      const view = toConversationView(learningState, learningBeliefs, characterKnowledge);
       // 学习系统尚未产生任何演化（version 0）时保持手写基线，避免空状态让 E 模式"失忆"
       if (Number(learningState.version ?? 0) > 0 && view.currentOpinions.length + view.currentInterests.length > 0) {
         effectiveCharacterState = view;
@@ -110,6 +122,8 @@ async function loadStaticData() {
     relationship,
     characterCore,
     characterState: effectiveCharacterState,
+    // 角色知识库（E 模式运行时按话题检索注入；不含候选/未审核内容）
+    characterKnowledge: characterKnowledge.items ?? [],
   };
 }
 
@@ -188,13 +202,13 @@ async function handleChat(req, res, client, data) {
     return;
   }
 
-  const { message, mode, history, includeThinking, enableSearch } = body ?? {};
+  const { message, mode, history, includeThinking, enableSearch, sessionId, userId } = body ?? {};
   if (typeof message !== 'string' || message.trim().length === 0) {
     sendJson(res, 400, { error: 'message 必须为非空字符串' });
     return;
   }
-  if (!['A', 'B', 'C', 'D', 'E', 'R'].includes(mode)) {
-    sendJson(res, 400, { error: 'mode 必须为 A/B/C/D/E/R 之一' });
+  if (!['A', 'B', 'C', 'D', 'E', 'R', 'S'].includes(mode)) {
+    sendJson(res, 400, { error: 'mode 必须为 A/B/C/D/E/R/S 之一' });
     return;
   }
   if (includeThinking !== undefined && typeof includeThinking !== 'boolean') {
@@ -255,14 +269,21 @@ async function handleChat(req, res, client, data) {
       // R 模式的路由引擎配置：DECISION_WORKSPACE_ID 配置时用百炼决策模型，否则规则引擎
       decisionConfig:
         mode === 'R'
-          ? { workspaceId: process.env.DECISION_WORKSPACE_ID, apiKey: process.env.DASHSCOPE_API_KEY }
+          ? { workspaceId: process.env.DECISION_WORKSPACE_ID, apiKey: process.env.DEEPSEEK_API_KEY }
           : undefined,
       // Mem0 长记忆（配置 MEM0_API_URL/MEM0_API_KEY/MEM0_AGENT_ID 后，Director 候选记忆实时检索）
       mem0Client: globalMem0Client,
       // CompanionMem 长记忆（Yodada 生产同款：分层蒸馏 + context 分区；优先级高于 Mem0）
       companionMemClient: globalCompanionMemClient,
+      // Nebula 本地记忆（零依赖四臂召回；MEMORY_SOURCE=nebula 时启用，优先级最高）
+      nebulaClient: globalNebulaClient,
       // 工具执行配置（IQS 联网搜索 key）
       toolOptions: { iqsApiKey: process.env.IQS_API_KEY },
+      // S 模式：持续状态与异步 Director（其余模式忽略）
+      stateManager: globalStateManager,
+      director: globalDirector,
+      sessionId: typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : 'session_default',
+      userId: typeof userId === 'string' && userId.trim() ? userId.trim() : 'default',
     });
   } catch (err) {
     const msg =
@@ -279,7 +300,14 @@ async function handleChat(req, res, client, data) {
 async function main() {
   assertApiKey();
   const data = await loadStaticData();
-  const client = createModelClient({ apiKey: process.env.DASHSCOPE_API_KEY });
+  const client = createModelClient({ apiKey: process.env.DEEPSEEK_API_KEY });
+
+  // S 模式（架构文档 V1.0）：本地 JSON 持久化状态 + 进程内异步 Director。
+  // 实时链路只读 getStates()；Director 的 LLM 调用发生在 SSE done 之后。
+  const stateFile = process.env.STATE_FILE?.trim() || path.join(DATA_DIR, 'runtime', 'user-states.json');
+  globalStateManager = createStateManager({ filePath: stateFile });
+  globalDirector = createAsyncDirector({ client, stateManager: globalStateManager });
+
   // Mem0 长记忆客户端（复用 Yodada 的自建 Mem0 服务；未配置三项 env 时为 null → 用静态记忆）
   globalMem0Client = createMem0Client({
     apiUrl: process.env.MEM0_API_URL,
@@ -303,6 +331,28 @@ async function main() {
     agentId: cmAgentId,
     writeEnabled: cmWriteEnabled,
   });
+
+  // Nebula Memory（零依赖本地引擎，四臂召回）：MEMORY_SOURCE=nebula 时启用，优先级最高。
+  // 与 CompanionMem 是两条路线——本地词法/图扩散 vs 服务端 LLM 蒸馏，用 A/B 比较召回质量与延迟。
+  const memorySourcePreference = (process.env.MEMORY_SOURCE ?? '').trim().toLowerCase();
+  if (memorySourcePreference === 'nebula') {
+    // 领域同义词（可选）：纯词法召回不懂同义/指代，靠这份词典把「猫→芝麻」这类概念补上。
+    // 文件格式：[[词, 别名...], ...]，缺失时按纯词法跑（会明显掉点，见 README 的对比数据）
+    const synonymsFile =
+      process.env.NEBULA_SYNONYMS_FILE?.trim() || path.join(DATA_DIR, 'nebula-synonyms.json');
+    let nebulaSynonyms = null;
+    try {
+      nebulaSynonyms = JSON.parse(await readFile(synonymsFile, 'utf-8'));
+    } catch {
+      /* 没配就按纯词法跑 */
+    }
+    globalNebulaClient = await createNebulaClient({
+      dir: process.env.NEBULA_DIR?.trim() || path.join(DATA_DIR, 'nebula'),
+      k: Number(process.env.NEBULA_TOP_K ?? 6),
+      writeEnabled: /^(on|1|true)$/i.test(process.env.NEBULA_WRITE ?? 'on'),
+      synonyms: nebulaSynonyms,
+    });
+  }
 
   const server = http.createServer(async (req, res) => {
     const urlPath = (req.url ?? '/').split('?')[0];
@@ -328,11 +378,31 @@ async function main() {
     if (req.method === 'GET' && urlPath === '/api/status') {
       // 运行时状态（前端展示当前记忆归属设备等；不暴露任何密钥）
       sendJson(res, 200, {
-        memorySource: globalCompanionMemClient ? 'companionmem' : globalMem0Client ? 'mem0' : 'static',
+        memorySource: globalNebulaClient
+          ? 'nebula'
+          : globalCompanionMemClient
+            ? 'companionmem'
+            : globalMem0Client
+              ? 'mem0'
+              : 'static',
         companionMemAgentId: globalCompanionMemClient ? globalCmAgentId : null,
         isDefaultTestAgent: globalCompanionMemClient ? globalCmAgentId === DEFAULT_TEST_AGENT_ID : false,
         memoryWriteEnabled: cmWriteEnabled,
+        nebulaDir: globalNebulaClient ? globalNebulaClient.dir : null,
         searchEnabled: Boolean(process.env.IQS_API_KEY),
+      });
+      return;
+    }
+
+    if (req.method === 'GET' && urlPath === '/api/states') {
+      // S 模式：查看当前持续状态（用于验证 resolve / retract / 乱序保护）
+      const url = new URL(req.url ?? '/', 'http://localhost');
+      const targetUserId = url.searchParams.get('userId') ?? 'default';
+      const status = url.searchParams.get('status') ?? 'active';
+      sendJson(res, 200, {
+        userId: targetUserId,
+        version: globalStateManager.getVersion(targetUserId),
+        states: globalStateManager.getStates(targetUserId, { status }),
       });
       return;
     }
@@ -349,6 +419,13 @@ async function main() {
     }
 
     if (req.method === 'POST' && urlPath === '/api/memory/reset') {
+      // Nebula 是纯本地目录，无生产库污染风险，直接清空
+      if (globalNebulaClient) {
+        const result = await globalNebulaClient.reset();
+        console.log(`[nebula] 本地记忆已清空（dir=${globalNebulaClient.dir}）`);
+        sendJson(res, 200, result);
+        return;
+      }
       // 清空 CompanionMem 测试设备的全部记忆（测试前重置）。
       // 防误清：只允许作用于默认测试设备——当前配置了其他 agent（如 Yodada 生产设备）时拒绝
       if (!globalCompanionMemClient) {
@@ -372,19 +449,22 @@ async function main() {
   });
 
   server.listen(PORT, HOST, () => {
-    console.log(`双模型陪伴实验台已启动：http://${HOST}:${PORT}`);
-    console.log(`模式：A/B（单模型） · C/D（双模型 Director→Generator） · R（智能路由 Fast/Cognitive） · 模型 qwen3.7-flash`);
+    console.log(`陪伴实验台已启动：http://${HOST}:${PORT}`);
+    console.log(`模式：A/B（单模型） · C/D/E（双模型 Director→Generator） · R（智能路由） · S（低延迟新架构：单模型流式 + 异步 Director + 持续状态）`);
+    console.log(`模型：${MODEL_CONFIG.model} @ ${MODEL_CONFIG.endpoint}（thinking 默认关闭）`);
     console.log(
       process.env.DECISION_WORKSPACE_ID
         ? 'R 模式路由引擎：百炼决策模型（decision-model-preview）'
         : 'R 模式路由引擎：规则引擎（在 .env 配置 DECISION_WORKSPACE_ID 可切换为百炼决策模型）'
     );
     console.log(
-      globalCompanionMemClient
-        ? `记忆源：CompanionMem 实时召回（agent=${process.env.CM_AGENT_ID?.trim() || DEFAULT_TEST_AGENT_ID}${process.env.CM_AGENT_ID?.trim() ? '' : ' · 默认测试设备，与生产隔离'}，L0/L1 分层蒸馏 + context 情绪/关系覆盖）${cmWriteEnabled ? ' · 写入已开启（对话→蒸馏→召回闭环）' : ' · 写入关闭（MEMORY_WRITE=on 开启）'}`
-        : globalMem0Client
-          ? `记忆源：Mem0 实时检索（agent=${process.env.MEM0_AGENT_ID}，复用 Yodada 记忆服务；配置 CM_API_URL / CM_API_KEY / CM_AGENT_ID 可切换 CompanionMem）`
-          : '记忆源：静态 data/memories.json（配置 CM_* 三项用 CompanionMem，或 MEM0_* 三项用 Mem0）'
+      globalNebulaClient
+        ? `记忆源：Nebula 本地四臂召回（零依赖，dir=${globalNebulaClient.dir}，词法/激活/图扩散/画像，毫秒级不烧 token）· 写入${/^(on|1|true)$/i.test(process.env.NEBULA_WRITE ?? 'on') ? '已开启' : '关闭'}`
+        : globalCompanionMemClient
+          ? `记忆源：CompanionMem 实时召回（agent=${process.env.CM_AGENT_ID?.trim() || DEFAULT_TEST_AGENT_ID}${process.env.CM_AGENT_ID?.trim() ? '' : ' · 默认测试设备，与生产隔离'}，L0/L1 分层蒸馏 + context 情绪/关系覆盖）${cmWriteEnabled ? ' · 写入已开启（对话→蒸馏→召回闭环）' : ' · 写入关闭（MEMORY_WRITE=on 开启）'}`
+          : globalMem0Client
+            ? `记忆源：Mem0 实时检索（agent=${process.env.MEM0_AGENT_ID}，复用 Yodada 记忆服务；配置 CM_API_URL / CM_API_KEY / CM_AGENT_ID 可切换 CompanionMem）`
+            : '记忆源：静态 data/memories.json（配置 MEMORY_SOURCE=nebula 用本地引擎，或 CM_* 三项用 CompanionMem）'
     );
     console.log(
       process.env.IQS_API_KEY
@@ -402,7 +482,7 @@ async function main() {
         : 0;
       console.log(
         src === 'learning'
-          ? `角色认知状态：来源=learning（学习系统已提交状态：兴趣 ${interestCount} 项 / 观点 ${opinionCount} 条）——运行 npm run demo:learning:persist 可产生演化`
+          ? `角色认知状态：来源=learning（学习系统已提交状态：兴趣 ${interestCount} 项 / 观点 ${opinionCount} 条 / 知识 ${Array.isArray(data.characterKnowledge) ? data.characterKnowledge.length : 0} 条）——运行 npm run demo:learning:persist 可产生演化`
           : `角色认知状态：来源=static（手写 data/character_state.json：兴趣 ${interestCount} 项 / 观点 ${opinionCount} 条）；设置 CHARACTER_STATE_SOURCE=learning 可读取学习系统演化结果`
       );
     }

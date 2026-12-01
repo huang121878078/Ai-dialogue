@@ -81,6 +81,6 @@ test('toConversationView 只暴露已提交的兴趣与观点（不含候选区�
 test('对话视图不包含候选知识/研究中间产物', () => {
   const view = toConversationView({ interests: [], current_focus: [], open_topics: [] }, { beliefs: [] });
   const keys = Object.keys(view).sort();
-  assert.deepEqual(keys, ['currentInterests', 'currentOpinions', 'initiative', 'openTopics', 'recentContributions']);
+  assert.deepEqual(keys, ['currentInterests', 'currentOpinions', 'initiative', 'knowledgeDigest', 'openTopics', 'recentContributions']);
   assert.equal(JSON.stringify(view).includes('candidate'), false);
 });

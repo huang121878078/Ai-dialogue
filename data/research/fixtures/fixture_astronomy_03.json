@@ -1,0 +1,12 @@
+{
+  "id": "fixture_astronomy_03",
+  "url": "https://example.org/cosmic-time",
+  "title": "宇宙时间与人类时间尺度",
+  "publisher": "示例科普（虚构）",
+  "published_at": "2026-11-02",
+  "source_type": "primary",
+  "reliability": "high",
+  "topic": "天文学",
+  "subtopic": "宇宙时间",
+  "content": "作者认为，宇宙时间尺度与人类经验尺度差距过大，导致直觉常常失效。文章指出，把宇宙史压缩成一年可以更直观地理解。文中提到，人类的全部历史在这张表上只占最后几秒。"
+}

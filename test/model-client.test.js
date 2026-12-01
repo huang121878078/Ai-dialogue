@@ -8,14 +8,12 @@ import assert from 'node:assert/strict';
 
 import { MODEL_CONFIG, TEMPERATURES, estimateCostCNY, createModelClient, ApiError } from '../src/model-client.js';
 
-test('MODEL_CONFIG：endpoint / 模型名 / 重试策略锁定（防止意外漂移）', () => {
-  assert.equal(MODEL_CONFIG.model, 'qwen3.7-flash');
-  assert.equal(
-    MODEL_CONFIG.endpoint,
-    'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
-  );
+test('MODEL_CONFIG：DeepSeek OpenAI 兼容端点 / Flash 型号 / 重试策略锁定', () => {
+  assert.equal(MODEL_CONFIG.model, 'deepseek-flash');
+  assert.equal(MODEL_CONFIG.endpoint, 'https://api.deepseek.com/v1/chat/completions');
   assert.equal(MODEL_CONFIG.networkRetries, 1);
   assert.ok(MODEL_CONFIG.timeoutMs > 0);
+  assert.ok(MODEL_CONFIG.priceCNY.input > 0 && MODEL_CONFIG.priceCNY.output > 0);
 });
 
 test('TEMPERATURES：Director 0.1 / Generator 0.8', () => {
@@ -28,8 +26,8 @@ test('estimateCostCNY：按单价正确累加 Director+Generator tokens', () => 
     directorTokens: { input: 1_000_000, output: 500_000 },
     generatorTokens: { input: 500_000, output: 1_000_000 },
   });
-  // 1M*0.2 + 0.5M*0.2 + 0.5M*0.8 + 1M*0.8 = 0.2 + 0.1 + 0.4 + 0.8 = 1.5
-  assert.equal(cost, 1.5);
+  const { input, output } = MODEL_CONFIG.priceCNY;
+  assert.equal(cost, 1.5 * input + 1.5 * output);
 });
 
 test('estimateCostCNY：缺字段 / 全 0 / null 容错', () => {
@@ -45,7 +43,8 @@ test('estimateCostCNY：典型一轮对话量级合理（小额）', () => {
     directorTokens: { input: 4000, output: 600 },
     generatorTokens: { input: 3000, output: 200 },
   });
-  assert.ok(cost > 0 && cost < 0.01, `典型一轮应远小于 0.01 元，实际 ${cost}`);
+  // DeepSeek Flash off-peak 单价高于原百炼配置，典型一轮约 0.01 元量级
+  assert.ok(cost > 0 && cost < 0.05, `典型一轮应在几分钱量级，实际 ${cost}`);
 });
 
 // ---------- chatCompletion：json_schema 构造与 response_format 回退链（stub fetch，不联网） ----------
@@ -94,7 +93,8 @@ test('chatCompletion：jsonSchema 参数构造 strict json_schema；400 时逐�
       type: 'json_schema',
       json_schema: { name: 't', strict: true, schema },
     });
-    assert.equal(sentBodies[0].enable_thinking, false);
+    assert.deepEqual(sentBodies[0].thinking, { type: 'disabled' });
+    assert.ok(!('enable_thinking' in sentBodies[0]), '不应再透传百炼专有参数');
     // 请求 2：回退 json_object
     assert.deepEqual(sentBodies[1].response_format, { type: 'json_object' });
     // 请求 3：最终兜底为无 response_format
