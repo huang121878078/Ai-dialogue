@@ -104,8 +104,16 @@ export async function runRealtimeTurn({
       : (await memoryStore?.search(message, { userId, limit: 3 })) ?? [];
     // 角色认知：与用户认知分开检索，稳定层固定、兴趣/观点/知识按话题选择
     const characterContext = buildCharacterContext({ data, message });
+    // 本地 JSONL 与 Redis 统一从 MemoryStore 读取跨轮摘要。
+    // Redis server 已在 requestData 中显式提供 summary，此时不额外发起一次 Redis 读取。
+    let persistedSummary = data.summary ?? data.userProfile?.summary;
+    if (persistedSummary === undefined && typeof memoryStore?.getSummary === 'function') {
+      persistedSummary = await memoryStore.getSummary(userId);
+    }
+    const contextData = { ...data, stateVersion, summary: persistedSummary ?? '' };
+
     const { messages, snapshot } = assembleContext({
-      data: { ...data, stateVersion },
+      data: contextData,
       message,
       history: effectiveHistory,
       states,
@@ -204,7 +212,7 @@ export async function runRealtimeTurn({
         profile: data.userProfile ?? {},
         emotion: data.emotion ?? {},
         relationship: data.relationship ?? {},
-        summary: data.summary ?? data.userProfile?.summary ?? '',
+        summary: contextData.summary,
       },
       // Director 使用最近若干条用户原话判断情绪是否延续，不能只凭本轮一句话推断长期趋势。
       // 仅传用户消息，不把 Generator 的措辞混入用户事实/情绪证据。
