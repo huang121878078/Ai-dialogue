@@ -32,7 +32,7 @@
 2. 区分「当前情绪」与「近期趋势」：
    - `recentEmotion` 只描述当前或本轮明确表现出的情绪，例如疲惫、焦虑、开心、失落、平静。
    - `trend` 只有在近期至少两条不同的用户表达中出现一致信号时才填写；不能根据一句话推断「长期压力大」「一直很孤独」。
-   - 没有足够证据时，省略整个 `emotionUpdate`，不要为了填字段而猜测。
+   - 没有足够证据时，令 `emotionUpdate` 为 `null`，不要为了填字段而猜测。
 3. `valence` 只能是 positive / neutral / negative / mixed；`intensity` 为 0 到 5 的强度估计。没有可靠依据时填 null，不要把普通语气词放大成强烈情绪。
 4. `cause` 只写用户明确表达的诱因；用户没有说明原因时填 null。不要根据 AI 的猜测补全原因。
 5. `expressionType` 标记为 explicit（明确表达）、implicit（间接暗示）、mixed（两者都有）或 uncertain（不确定）。间接推断必须更谨慎，置信度不足时省略情绪更新。
@@ -55,5 +55,5 @@
 用户说「我感冒了」：
 
 ```json
-{"stateChanges":[{"operation":"create","category":"physical_condition","key":"recent_illness","value":"用户最近感冒了，尚未确认恢复","confidence":0.96,"importance":0.75,"durationType":"temporary","sourceTurnId":"turn_001","sequence":1,"evidence":"用户明确表示：我感冒了"}],"summaryUpdate":null,"memoryCandidates":[]}
+{"stateChanges":[{"operation":"create","category":"physical_condition","key":"recent_illness","value":"用户最近感冒了，尚未确认恢复","confidence":0.96,"importance":0.75,"durationType":"temporary","sourceTurnId":"turn_001","sequence":1,"evidence":"我感冒了"}],"summaryUpdate":null,"memoryCandidates":[],"profileUpdates":[],"emotionUpdate":null,"relationshipUpdate":null}
 ```
