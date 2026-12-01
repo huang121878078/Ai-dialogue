@@ -352,5 +352,6 @@ export function createRedisMemoryStore(runtime) {
     add: (input) => runtime.addMemory(input),
     search: (query, { userId = 'default', ...opts } = {}) => runtime.searchMemories(userId, query, opts),
     loadAll: async () => [],
+    getSummary: (userId = 'default') => runtime.getSummary(userId),
   };
 }
