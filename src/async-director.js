@@ -171,12 +171,17 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
     }
 
     const emo = parsed.emotionUpdate;
-    if (emo && evidenceOk(emo.evidence) && Number(emo.confidence) >= MIN && typeof userStore.setEmotion === 'function') {
+    if (emo && evidenceOk(emo.evidence) && Number(emo.confidence) >= MIN &&
+        (typeof emo.recentEmotion === 'string' || typeof emo.trend === 'string') &&
+        typeof userStore.setEmotion === 'function') {
       const current = typeof userStore.getEmotion === 'function' ? await userStore.getEmotion(event.userId) : {};
       const next = {
         ...current,
-        recentEmotion: typeof emo.recentEmotion === 'string' ? emo.recentEmotion.trim() : null,
-        trend: typeof emo.trend === 'string' ? emo.trend.trim() : null,
+        // null 表示本轮没有新证据，不代表情绪已清空；避免一次不完整输出抹掉已有趋势。
+        recentEmotion: typeof emo.recentEmotion === 'string' && emo.recentEmotion.trim()
+          ? emo.recentEmotion.trim() : current.recentEmotion ?? null,
+        trend: typeof emo.trend === 'string' && emo.trend.trim()
+          ? emo.trend.trim() : current.trend ?? null,
         confidence: Number(emo.confidence),
         evidence: emo.evidence.trim(),
         sourceTurnId: event.turnId,
