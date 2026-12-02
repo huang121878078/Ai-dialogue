@@ -234,3 +234,22 @@ test('「你知道我是睡吗」不会被识别为自我介绍', () => {
   assert.ok(dynamic.includes('"nickname": "阿哲"'));
   assert.ok(!dynamic.includes('"nickname": "睡"'));
 });
+
+
+test('用户明确自我介绍独立于普通历史筛选，后续换话题仍保留最新称呼', () => {
+  const { messages } = assembleContext({
+    data: { ...data, userProfile: { nickname: '阿哲' } },
+    history: [],
+    profileHistory: [
+      { role: 'user', content: '我叫小明，今年18岁' },
+      { role: 'assistant', content: '小明，记住了。' },
+    ],
+    message: '你能干什么？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+  assert.ok(!dynamic.includes('阿哲'));
+  assert.ok(!dynamic.includes('我叫小明'), '不需要为了保留姓名而重新注入整段旧对话');
+});
