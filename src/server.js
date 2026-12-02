@@ -284,7 +284,7 @@ async function handleChat(req, res, client, data) {
   const send = (event, payload) => {
     if (res.writableEnded || res.destroyed) return;
     try {
-      res.write(`event: ${event}\\ndata: ${JSON.stringify(payload)}\\n\\n`);
+      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
     } catch {
       // 连接已断开，忽略写入错误
     }
