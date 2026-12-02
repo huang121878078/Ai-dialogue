@@ -44,7 +44,7 @@ const MIN_EFFECTIVE_HITS = 1;
 
 /** 用户问「我是谁」时，精确找最近一次由用户本人说出的姓名，而不是助手的猜测/复述。 */
 const USER_IDENTITY_QUERY_RE = /(?:你(?:知道|还记得|记得)我是谁|你知道我叫什么|你还记得我叫什么|我叫什么(?:名字)?|我的名字是什么)/u;
-const EXPLICIT_USER_NAME_RE = /(?:我(?:的名字是|名叫|叫(?:做)?)|(?:以后|之后)叫我|你可以叫我)\\s*[\\u4e00-\\u9fa5A-Za-z0-9_-]{1,12}(?=$|[\\s，。！？、,.!?；;])/u;
+const EXPLICIT_USER_NAME_RE = /(?:我(?:的名字是|名叫|叫(?:做)?)|(?:以后|之后)叫我|你可以叫我)\s*[\u4e00-\u9fa5A-Za-z0-9_-]{1,12}(?=$|[\s，。！？、,.!?；;])/u;
 
 function contentOf(message) {
   return typeof message?.content === 'string' ? message.content : '';
