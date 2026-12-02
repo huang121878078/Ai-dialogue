@@ -265,6 +265,7 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
           memoryCandidates: [],
           profileUpdates: [
             { field: 'nickname', value: '小北', confidence: 0.9, evidence: '用户说：叫我小北' },
+            { field: 'age', value: 18, confidence: 0.92, evidence: '我今年18岁' },
             { field: 'nickname', value: '黑客', confidence: 0.3, evidence: '模型猜的' },
           ],
           emotionUpdate: {
@@ -284,12 +285,15 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
   });
   const payload = await director.analyze({
     userId: 'u', sessionId: 's', turnId: 't1', sequence: 1,
-    message: '叫我小北，我升职了', reply: '恭喜',
+    message: '叫我小北，我今年18岁，我升职了', reply: '恭喜',
   });
   assert.equal((await rt.getProfile('u')).nickname, '小北');
+  assert.equal((await rt.getProfile('u')).age, 18);
+  assert.equal((await rt.getProfile('u')).fieldMeta.nickname.evidence, '用户说：叫我小北');
+  assert.equal((await rt.getProfile('u')).fieldMeta.age.evidence, '我今年18岁');
   assert.equal((await rt.getEmotion('u')).recentEmotion, '开心');
   assert.equal((await rt.getRelationship('u')).familiarity, 0.6);
-  assert.equal(payload.userUpdates.profile.length, 1, '低置信度画像候选应被拒绝');
+  assert.equal(payload.userUpdates.profile.length, 2, '低置信度画像候选应被拒绝，姓名和年龄应成功更新');
 });
 
 test('空白用户不包含静态画像或实验记忆', async () => {
@@ -323,4 +327,17 @@ test('接口适配器可直接传给 runRealtimeTurn', async () => {
   await ms.add({ userId: 'u', eventId: 'e2', turnId: 't2', candidates: [{ content: '用户喜欢科幻小说', confidence: 0.96, evidence: '我喜欢科幻小说' }] });
   const found = await ms.search('科幻小说', { userId: 'u' });
   assert.ok(found.length > 0);
+});
+
+
+test('Redis StateManager getSnapshot 同时返回状态和版本', async () => {
+  const rt = await makeRuntime();
+  const sm = createRedisStateManager(rt);
+  await sm.apply({
+    userId: 'u', sessionId: 's', turnId: 't1', sequence: 1, eventId: 'e1',
+    candidates: [{ operation: 'create', category: 'profile', key: 'city', value: '用户住在杭州', confidence: 0.9 }],
+  });
+  const snapshot = await sm.getSnapshot('u');
+  assert.equal(snapshot.version, await sm.getVersion('u'));
+  assert.deepEqual(snapshot.states, await sm.getStates('u'));
 });

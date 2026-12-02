@@ -97,3 +97,29 @@ test('历史相关性模块源码不含业务词表', () => {
   const src = readFileSync(path.join(ROOT, 'src', 'conversation-relevance.js'), 'utf-8');
   assert.ok(!/股票|感冒|电影|编程|旅游|露营/.test(src), '历史筛选不应出现业务词');
 });
+
+
+test('询问「我是谁」只召回最近一次用户明确自报姓名的原话', () => {
+  const h = [
+    { role: 'user', content: '你知道我是睡吗' },
+    { role: 'assistant', content: '知道，你是睡。' },
+    { role: 'user', content: '你知道我是谁吗？' },
+    { role: 'assistant', content: '你是睡。' },
+    { role: 'user', content: '我叫小明，今年18岁' },
+    { role: 'assistant', content: '小明，十八岁。' },
+  ];
+  const result = selectRelevantHistory({ history: h, message: '你知道我是谁吗？' });
+  assert.equal(result.reason, 'explicit_user_identity');
+  assert.deepEqual(result.selected, h.slice(4, 6));
+  assert.ok(!result.selected.some((m) => m.content.includes('睡')));
+});
+
+test('没有用户明确自我介绍时，不把助手猜测当作用户身份', () => {
+  const h = [
+    { role: 'user', content: '你知道我是睡吗' },
+    { role: 'assistant', content: '知道，你是睡。' },
+  ];
+  const result = selectRelevantHistory({ history: h, message: '你知道我是谁吗？' });
+  assert.equal(result.reason, 'user_identity_not_found');
+  assert.deepEqual(result.selected, []);
+});

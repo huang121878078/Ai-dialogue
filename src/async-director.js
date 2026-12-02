@@ -61,7 +61,7 @@ const STATE_CHANGE_SCHEMA = {
         type: 'object',
         properties: {
           field: { type: 'string', enum: ['nickname', 'age', 'interests', 'work', 'habits', 'communicationPreference'] },
-          value: { type: ['string', 'array', 'null'], items: { type: 'string' }, maxItems: 20 },
+          value: { type: ['string', 'number', 'array', 'null'], items: { type: 'string' }, maxItems: 20 },
           confidence: { type: 'number', minimum: 0, maximum: 1 },
           evidence: { type: 'string' },
         },
@@ -189,7 +189,9 @@ export function createAsyncDirector({ client, stateManager, memoryStore, userSto
       let value = raw.value;
       if (Array.isArray(value)) value = value.filter((x) => typeof x === 'string' && x.trim()).slice(0, 20);
       else if (typeof value === 'string') value = value.trim();
-      else if (value !== null) continue;
+      else if (typeof value === 'number') {
+        if (raw.field !== 'age' || !Number.isInteger(value) || value < 0 || value > 120) continue;
+      } else if (value !== null) continue;
       if (value === null || value === '' || (Array.isArray(value) && !value.length)) continue;
       if (typeof userStore.patchProfile !== 'function') continue;
       await userStore.patchProfile(event.userId, { [raw.field]: value }, {

@@ -99,19 +99,35 @@ export async function createRedisRuntime({
   }
 
   /** 画像更新必须带来源与置信度；不允许模型输出直接覆盖既有事实 */
-  async function patchProfile(userId, patch = {}, { source = 'director', confidence = 0.7 } = {}) {
+  async function patchProfile(userId, patch = {}, { source = 'director', confidence = 0.7, evidence = '' } = {}) {
     const current = await getProfile(userId);
     const next = { ...current };
+    const fieldMeta = { ...(current.fieldMeta ?? {}) };
+    const updatedAt = new Date().toISOString();
     for (const [field, value] of Object.entries(patch)) {
       if (value === null || value === undefined || value === '') continue;
+      let applied = false;
       if (Array.isArray(next[field]) && Array.isArray(value)) {
         const merged = [...new Set([...(next[field] ?? []), ...value])];
-        if (merged.length) next[field] = merged.slice(0, 30);
+        if (merged.length) {
+          next[field] = merged.slice(0, 30);
+          applied = true;
+        }
       } else if (confidence >= 0.7) {
         next[field] = value;
+        applied = true;
+      }
+      if (applied) {
+        fieldMeta[field] = {
+          source,
+          confidence,
+          evidence: String(evidence ?? '').trim(),
+          updatedAt,
+        };
       }
     }
-    next.updatedAt = new Date().toISOString();
+    next.fieldMeta = fieldMeta;
+    next.updatedAt = updatedAt;
     next.lastSource = { source, confidence };
     await redis.set(userKey(userId, 'profile'), j(next));
     return next;
@@ -148,6 +164,14 @@ export async function createRedisRuntime({
 
   const getStates = async (userId, opts) => getStatesFromStore(await getStateStore(userId), userId, opts);
   const getVersion = async (userId) => getVersionFromStore(await getStateStore(userId), userId);
+  // 状态与版本共享同一次 Redis GET，减少首字响应前的网络往返。
+  const getSnapshot = async (userId, opts) => {
+    const store = await getStateStore(userId);
+    return {
+      states: getStatesFromStore(store, userId, opts),
+      version: getVersionFromStore(store, userId),
+    };
+  };
   const nextSequence = (userId) => redis.incr(userKey(userId, 'sequence'));
 
   async function addMemory(input = {}) {
@@ -328,7 +352,7 @@ export async function createRedisRuntime({
 
   return {
     redis, k, initializeUser, getProfile, patchProfile,
-    getStates, getVersion, applyStates, nextSequence,
+    getStates, getVersion, getSnapshot, applyStates, nextSequence,
     addMemory, searchMemories, getSummary, setSummary, getRelationship, setRelationship, getEmotion, setEmotion,
     createSession, assertSessionOwner, appendMessage, getMessages, listSessions,
     getCharacterState, setCharacterState,
@@ -342,6 +366,7 @@ export function createRedisStateManager(runtime) {
   return {
     getStates: (userId, opts) => runtime.getStates(userId, opts),
     getVersion: (userId) => runtime.getVersion(userId),
+    getSnapshot: (userId, opts) => runtime.getSnapshot(userId, opts),
     apply: (input) => runtime.applyStates(input),
   };
 }

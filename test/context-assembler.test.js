@@ -196,3 +196,93 @@ test('固定提示词区分普通身份询问与 AI 身份询问，并禁止编�
   assert.ok(system.includes('不要为了营造生活感临时编造'));
   assert.ok(!system.includes('存在方式跟人不一样'));
 });
+
+
+test('近期明确自我介绍覆盖旧姓名和年龄，助手先前的误判不构成用户身份', () => {
+  const identityHistory = [
+    { role: 'user', content: '你知道我是睡吗' },
+    { role: 'assistant', content: '知道，你是睡。' },
+    { role: 'user', content: '我叫小明，今年18岁' },
+  ];
+  const { messages } = assembleContext({
+    data: {
+      ...data,
+      userProfile: {
+        nickname: '阿哲',
+        age: 17,
+        basicFacts: ['旧称呼可用阿哲', '独居'],
+      },
+    },
+    history: identityHistory,
+    message: '你知道我是谁吗？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+  assert.ok(!dynamic.includes('阿哲'), '近期明确姓名应覆盖旧画像称呼');
+  assert.ok(!dynamic.includes('"nickname": "睡"'), '疑问/错字和助手复述不能形成姓名');
+});
+
+test('「你知道我是睡吗」不会被识别为自我介绍', () => {
+  const { messages } = assembleContext({
+    data: { ...data, userProfile: { nickname: '阿哲' } },
+    message: '你知道我是睡吗',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "阿哲"'));
+  assert.ok(!dynamic.includes('"nickname": "睡"'));
+});
+
+
+test('用户明确自我介绍独立于普通历史筛选，后续换话题仍保留最新称呼', () => {
+  const { messages } = assembleContext({
+    data: { ...data, userProfile: { nickname: '阿哲' } },
+    history: [],
+    profileHistory: [
+      { role: 'user', content: '我叫小明，今年18岁' },
+      { role: 'assistant', content: '小明，记住了。' },
+    ],
+    message: '你能干什么？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+  assert.ok(!dynamic.includes('阿哲'));
+  assert.ok(!dynamic.includes('我叫小明'), '不需要为了保留姓名而重新注入整段旧对话');
+});
+
+
+test('用户问「我是谁」时忽略没有用户原话证据的旧昵称', () => {
+  const { messages } = assembleContext({
+    data: { ...data, userProfile: { nickname: '睡', age: 17 } },
+    message: '你知道我是谁吗？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(!dynamic.includes('"nickname": "睡"'));
+  assert.ok(!dynamic.includes('"age": 17'));
+});
+
+test('用户问「我是谁」时允许使用带用户原话证据的持久化身份画像', () => {
+  const { messages } = assembleContext({
+    data: {
+      ...data,
+      userProfile: {
+        nickname: '小明',
+        age: 18,
+        fieldMeta: {
+          nickname: { evidence: '我叫小明', confidence: 0.95 },
+          age: { evidence: '我今年18岁', confidence: 0.95 },
+        },
+      },
+    },
+    message: '你知道我是谁吗？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+});

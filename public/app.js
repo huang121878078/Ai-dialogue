@@ -5,7 +5,7 @@
 
 const state = {
   /** @type {'A'|'B'|'C'|'D'|'E'|'R'|'S'} 当前实验模式 */
-  mode: 'A',
+  mode: 'S',
   /** @type {Array<{role: string, content: string}>} 会话历史（后端无状态，由前端维护） */
   history: [],
   /** 是否正在发送 */
@@ -334,7 +334,16 @@ function renderMetrics(metrics) {
       ? ['用户感知首字（点击→渲染）', `${metrics.clientFirstRenderMs} ms`]
       : null,
     metrics.mode === 'S'
-      ? ['上下文组装', `${metrics.contextAssemblerMs ?? 0} ms`]
+      ? ['Redis 预处理', `${metrics.preflightMs ?? 0} ms`]
+      : null,
+    metrics.mode === 'S'
+      ? ['上下文准备（并行读取）', `${metrics.contextPrepareMs ?? 0} ms`]
+      : null,
+    metrics.mode === 'S'
+      ? ['状态 / 记忆 / 摘要读取', `${metrics.stateReadMs ?? 0} / ${metrics.memorySearchMs ?? 0} / ${metrics.summaryReadMs ?? 0} ms`]
+      : null,
+    metrics.mode === 'S'
+      ? ['纯上下文组装', `${metrics.contextAssemblerMs ?? 0} ms`]
       : null,
     metrics.mode === 'S'
       ? ['Prompt Cache 命中', `${metrics.cachedTokens ?? 0} tokens`]
@@ -562,7 +571,11 @@ async function sendMessage() {
         break;
       }
       case 'stage': {
-        if (data.stage === 'router') {
+        if (data.stage === 'context') {
+          const roleEl = bubble.querySelector('.bubble-role');
+          if (data.status === 'start') roleEl.textContent = '小满 · 整理上下文…';
+          else if (data.status === 'ready') roleEl.textContent = '小满 · 正在想…';
+        } else if (data.stage === 'router') {
           contentEl.textContent = '';
           bubble.querySelector('.bubble-role').textContent = '小满 · 路由判断中…';
         } else if (data.stage === 'director') {
@@ -621,7 +634,7 @@ async function sendMessage() {
       case 'delta': {
         if (typeof data.text === 'string' && data.text.length > 0) {
           const roleEl = bubble.querySelector('.bubble-role');
-          if (roleEl.textContent.includes('思考') || roleEl.textContent.includes('分析') || roleEl.textContent.includes('工具')) {
+          if (roleEl.textContent.includes('思考') || roleEl.textContent.includes('分析') || roleEl.textContent.includes('工具') || roleEl.textContent.includes('整理上下文') || roleEl.textContent.includes('正在想')) {
             roleEl.textContent = '小满';
           }
           reply += data.text;
