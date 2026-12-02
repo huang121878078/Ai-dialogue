@@ -163,6 +163,7 @@ export async function runRealtimeTurn({
       data: contextData,
       message,
       history: effectiveHistory,
+      profileHistory: asksAboutIdentity ? [] : history,
       states,
       memories,
       characterContext,
