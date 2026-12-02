@@ -229,6 +229,7 @@ export function assembleContext({
   data,
   message,
   history = [],
+  profileHistory = null,
   states = [],
   memories = [],
   characterContext = null,
@@ -253,7 +254,8 @@ export function assembleContext({
   // 用户画像、情绪、关系和摘要都是会变化的运行时认知，不能放进固定 system 前缀。
   // 否则 Director 每次更新都会使 Prompt Cache 前缀变化，摘要还会被误当成稳定画像。
   const profile = data.userProfile ?? {};
-  const profileContext = selectProfileContext(profile, message, history);
+  // 对话历史只按话题相关性注入；身份画像则从独立的用户历史窗口提取，避免自我介绍随话题筛选而丢失。
+  const profileContext = selectProfileContext(profile, message, Array.isArray(profileHistory) ? profileHistory : history);
   const emotion = selectEmotionContext(data.emotion ?? profile.emotion, now);
   const relationship = selectRelationshipContext(data.relationship ?? profile.relationship, message, history);
   const summary = String(data.summary ?? profile.summary ?? '').trim().slice(0, 1600);
