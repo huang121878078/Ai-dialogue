@@ -6,7 +6,7 @@
  * 静态 data/memories.json 作为基线候选，与新增候选共用同一检索接口。
  */
 
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 const STOP = new Set(['的', '了', '和', '是', '在', '我', '你', '他', '这', '那', '有', '不', '就', '都', '也', '一个', '什么', '怎么']);
@@ -124,10 +124,32 @@ export function searchMemoryPool(pool, query, { limit = 3, minScore = 0.2 } = {}
  * @param {{ filePath?: string, staticMemories?: Array<object> }} options
  */
 export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
+  // 本地 JSONL 在同一进程中通常只由本 MemoryStore 写入。
+  // 用 size + mtimeMs 做轻量失效判断，避免每轮 search/getSummary 都同步读完整文件。
+  let cachedRows = null;
+  let cachedSignature = null;
+
+  function fileSignature() {
+    if (!filePath) return null;
+    try {
+      const info = statSync(filePath);
+      return `${info.size}:${info.mtimeMs}`;
+    } catch {
+      return null;
+    }
+  }
+
   function loadAll() {
-    if (!filePath || !existsSync(filePath)) return [];
+    if (!filePath) return [];
+    const signature = fileSignature();
+    if (cachedRows && signature === cachedSignature) return cachedRows;
+    if (signature === null || !existsSync(filePath)) {
+      cachedRows = [];
+      cachedSignature = null;
+      return cachedRows;
+    }
     const out = [];
-    for (const line of readFileSync(filePath, 'utf-8').split('\n')) {
+    for (const line of readFileSync(filePath, 'utf-8').split('\\n')) {
       if (!line.trim()) continue;
       try {
         out.push(JSON.parse(line));
@@ -135,7 +157,9 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
         /* 跳过损坏行 */
       }
     }
-    return out;
+    cachedRows = out;
+    cachedSignature = fileSignature();
+    return cachedRows;
   }
 
   /**
@@ -143,12 +167,17 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
    */
   function add({ userId = 'default', eventId, turnId, candidates = [], summaryUpdate = null, at = new Date().toISOString() }) {
     if (!filePath) return { added: 0, skipped: 'no_store' };
-    const existing = new Set(loadAll().map((r) => r.eventId).filter(Boolean));
+    const previousRows = loadAll();
+    const existing = new Set(previousRows.map((r) => r.eventId).filter(Boolean));
     if (eventId && existing.has(eventId)) return { added: 0, skipped: 'duplicate' };
 
     mkdirSync(path.dirname(filePath), { recursive: true });
     const rows = buildMemoryRows({ userId, eventId, turnId, candidates, summaryUpdate, at });
-    for (const row of rows) appendFileSync(filePath, `${JSON.stringify(row)}\n`, 'utf-8');
+    if (rows.length > 0) {
+      appendFileSync(filePath, rows.map((row) => JSON.stringify(row)).join('\\n') + '\\n', 'utf-8');
+      cachedRows = [...previousRows, ...rows];
+      cachedSignature = fileSignature();
+    }
     return { added: rows.length, skipped: null };
   }
 
