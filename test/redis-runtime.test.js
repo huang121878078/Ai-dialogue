@@ -265,6 +265,7 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
           memoryCandidates: [],
           profileUpdates: [
             { field: 'nickname', value: '小北', confidence: 0.9, evidence: '用户说：叫我小北' },
+            { field: 'age', value: 18, confidence: 0.92, evidence: '我今年18岁' },
             { field: 'nickname', value: '黑客', confidence: 0.3, evidence: '模型猜的' },
           ],
           emotionUpdate: {
@@ -284,12 +285,13 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
   });
   const payload = await director.analyze({
     userId: 'u', sessionId: 's', turnId: 't1', sequence: 1,
-    message: '叫我小北，我升职了', reply: '恭喜',
+    message: '叫我小北，我今年18岁，我升职了', reply: '恭喜',
   });
   assert.equal((await rt.getProfile('u')).nickname, '小北');
+  assert.equal((await rt.getProfile('u')).age, 18);
   assert.equal((await rt.getEmotion('u')).recentEmotion, '开心');
   assert.equal((await rt.getRelationship('u')).familiarity, 0.6);
-  assert.equal(payload.userUpdates.profile.length, 1, '低置信度画像候选应被拒绝');
+  assert.equal(payload.userUpdates.profile.length, 2, '低置信度画像候选应被拒绝，姓名和年龄应成功更新');
 });
 
 test('空白用户不包含静态画像或实验记忆', async () => {
