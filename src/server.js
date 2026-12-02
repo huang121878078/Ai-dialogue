@@ -242,6 +242,7 @@ async function handleChat(req, res, client, data) {
     sendJson(res, err.status ?? 401, { error: err.message });
     return;
   }
+
   let realSessionId = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : null;
   let effectiveHistory = Array.isArray(history) ? history : [];
   let persistedSequence;
@@ -270,33 +271,71 @@ async function handleChat(req, res, client, data) {
     return;
   }
 
-  // Redis 真实模式：用户/会话/历史/序号全部来自 Redis，不信任前端传来的 history
+  // 尽早建立 SSE：即使 Redis 预处理或模型首 token 较慢，浏览器也能立即收到进度。
+  res.writeHead(200, {
+    'Content-Type': 'text/event-stream; charset=utf-8',
+    'Cache-Control': 'no-cache, no-transform',
+    Connection: 'keep-alive',
+    'X-Accel-Buffering': 'no',
+  });
+  res.flushHeaders?.();
+
+  /** 每条 SSE 消息：event 行 + data 行 */
+  const send = (event, payload) => {
+    if (res.writableEnded || res.destroyed) return;
+    try {
+      res.write(`event: ${event}\\ndata: ${JSON.stringify(payload)}\\n\\n`);
+    } catch {
+      // 连接已断开，忽略写入错误
+    }
+  };
+
+  // 前端收到该事件后立即显示「整理上下文」，不再出现长时间空白。
+  send('stage', { stage: 'context', status: 'start' });
+
+  const abortController = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abortController.abort();
+  });
+
+  // Redis 预处理必须在 SSE 头之后执行；各自独立的读取并行化。
+  const preflightStartedAt = Date.now();
   let requestData = data;
   if (PERSISTENCE === 'redis') {
     try {
       if (!globalRuntime) {
-        sendJson(res, 503, { error: 'Redis 运行时未初始化' });
+        send('error', { message: 'Redis 运行时未初始化', status: 503 });
+        res.end();
         return;
       }
-      await globalRuntime.initializeUser(realUserId);
-      if (!realSessionId) realSessionId = await globalRuntime.createSession(realUserId);
-      else await globalRuntime.createSession(realUserId, realSessionId);
 
-      // 先读历史，再落当前消息——否则本轮用户消息会同时出现在「近期对话」和「最新消息」
-      const stored = await globalRuntime.getMessages(realUserId, realSessionId, 40);
-      effectiveHistory = stored.length ? stored : effectiveHistory;
-      await globalRuntime.appendMessage(realUserId, realSessionId, {
-        role: 'user', content: message.trim(), userId: realUserId,
-      });
-      persistedSequence = await globalRuntime.nextSequence(realUserId);
+      // 用户初始化与会话创建使用不同 Redis key，可以并发执行。
+      const [, createdSessionId] = await Promise.all([
+        globalRuntime.initializeUser(realUserId),
+        globalRuntime.createSession(realUserId, realSessionId ?? undefined),
+      ]);
+      realSessionId = createdSessionId;
 
-      // 用户侧数据全部来自 Redis；角色侧仍用静态 JSON（角色不是用户）
-      const [profile, emotion, relationship, summary] = await Promise.all([
+      // 历史、画像、情绪、关系与摘要互不依赖，先并行读取。
+      // 当前用户消息必须在 getMessages 之后追加，避免历史中重复出现本轮消息。
+      const [stored, profile, emotion, relationship, summary] = await Promise.all([
+        globalRuntime.getMessages(realUserId, realSessionId, 40),
         globalRuntime.getProfile(realUserId),
         globalRuntime.getEmotion(realUserId),
         globalRuntime.getRelationship(realUserId),
         globalRuntime.getSummary(realUserId),
       ]);
+      effectiveHistory = stored.length ? stored : effectiveHistory;
+
+      // 消息持久化与序号分配也互不依赖，可以并发执行。
+      const [, nextSequence] = await Promise.all([
+        globalRuntime.appendMessage(realUserId, realSessionId, {
+          role: 'user', content: message.trim(), userId: realUserId,
+        }),
+        globalRuntime.nextSequence(realUserId),
+      ]);
+      persistedSequence = nextSequence;
+
       requestData = {
         ...data,
         userProfile: { ...profile, emotion, relationship, summary },
@@ -305,37 +344,16 @@ async function handleChat(req, res, client, data) {
         memories: [],
       };
     } catch (err) {
-      sendJson(res, /归属校验/.test(err?.message ?? '') ? 403 : 500, { error: err?.message ?? String(err) });
+      send('error', {
+        message: err?.message ?? String(err),
+        status: /归属校验/.test(err?.message ?? '') ? 403 : 500,
+      });
+      res.end();
       return;
     }
   }
-
-  // SSE 响应头
-  res.writeHead(200, {
-    'Content-Type': 'text/event-stream; charset=utf-8',
-    'Cache-Control': 'no-cache, no-transform',
-    Connection: 'keep-alive',
-    'X-Accel-Buffering': 'no',
-  });
-
-  /** 每条 SSE 消息：event 行 + data 行 */
-  const send = (event, payload) => {
-    if (res.writableEnded || res.destroyed) return;
-    try {
-      res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
-    } catch {
-      // 连接已断开，忽略写入错误
-    }
-  };
-
-  // 客户端断开（关闭页面等）时中止上游模型调用。
-  // 注意：必须监听 res 的 close 并用 writableEnded 守卫——req 的 close 在请求体
-  // 读完后会立即同步触发（此时再挂监听已错过事件），而 res 的 close 在连接真正
-  // 断开时触发；正常结束时 writableEnded 已为 true，不会误 abort 自己的请求。
-  const abortController = new AbortController();
-  res.on('close', () => {
-    if (!res.writableEnded) abortController.abort();
-  });
+  const preflightMs = Date.now() - preflightStartedAt;
+  send('stage', { stage: 'context', status: 'ready', preflightMs });
 
   try {
     const turnResult = await runTurn({
@@ -348,20 +366,16 @@ async function handleChat(req, res, client, data) {
       externalSignal: abortController.signal,
       includeThinking: includeThinking === true,
       enableSearch: enableSearch === true,
+      preflightMs,
       // R 模式的路由引擎配置：DECISION_WORKSPACE_ID 配置时用百炼决策模型，否则规则引擎
       decisionConfig:
         mode === 'R'
           ? { workspaceId: process.env.DECISION_WORKSPACE_ID, apiKey: process.env.DEEPSEEK_API_KEY }
           : undefined,
-      // Mem0 长记忆（配置 MEM0_API_URL/MEM0_API_KEY/MEM0_AGENT_ID 后，Director 候选记忆实时检索）
       mem0Client: globalMem0Client,
-      // CompanionMem 长记忆（Yodada 生产同款：分层蒸馏 + context 分区；优先级高于 Mem0）
       companionMemClient: globalCompanionMemClient,
-      // Nebula 本地记忆（零依赖四臂召回；MEMORY_SOURCE=nebula 时启用，优先级最高）
       nebulaClient: globalNebulaClient,
-      // 工具执行配置（IQS 联网搜索 key）
       toolOptions: { iqsApiKey: process.env.IQS_API_KEY },
-      // S 模式：持续状态与异步 Director（其余模式忽略）
       stateManager: globalStateManager,
       memoryStore: globalMemoryStore,
       director: globalDirector,
@@ -377,10 +391,9 @@ async function handleChat(req, res, client, data) {
       });
     }
   } catch (err) {
-    const msg =
-      err?.name === 'AbortError'
-        ? '请求已中断'
-        : err?.message ?? String(err);
+    const msg = err?.name === 'AbortError'
+      ? '请求已中断'
+      : err?.message ?? String(err);
     send('error', { message: msg });
   } finally {
     if (!res.writableEnded) res.end();
