@@ -64,6 +64,27 @@ function isProfileEntryRelevant(value, queryText, queryTokens) {
   return overlap(queryTokens, candidateTokens) >= 0.12;
 }
 
+/** 只从用户自己的明确自我介绍提取姓名/年龄；助手复述和疑问句不构成身份事实。 */
+function extractLatestSelfIntroduction(message, history) {
+  const userMessages = (Array.isArray(history) ? history : [])
+    .filter((item) => item?.role === 'user' && typeof item.content === 'string')
+    .slice(-12)
+    .map((item) => item.content);
+  userMessages.push(String(message ?? ''));
+
+  const result = { name: null, age: null };
+  const namePattern = /(?:我(?:的名字是|名叫|叫(?:做)?)|(?:以后|之后)叫我|你可以叫我)\\s*([\\u4e00-\\u9fa5A-Za-z0-9_-]{1,12})(?=$|[\\s，。！？、,.!?；;])/u;
+  const agePattern = /我今年\\s*(\\d{1,3})\\s*岁/u;
+
+  for (const text of userMessages) {
+    const nameMatch = namePattern.exec(text);
+    if (nameMatch) result.name = nameMatch[1];
+    const ageMatch = agePattern.exec(text);
+    if (ageMatch) result.age = Number(ageMatch[1]);
+  }
+  return result;
+}
+
 /**
  * 稳定画像不等于每轮全量注入：
  * - 称呼与交流偏好是跨话题有效的交互基础；
@@ -71,7 +92,8 @@ function isProfileEntryRelevant(value, queryText, queryTokens) {
  * - 同时兼容项目中的 basicFacts / communicationPreferences 旧字段。
  */
 function selectProfileContext(profile, message, history) {
-  if (!profile || typeof profile !== 'object') return null;
+  const safeProfile = profile && typeof profile === 'object' ? profile : {};
+  const selfIntroduction = extractLatestSelfIntroduction(message, history);
   const recentUserText = (Array.isArray(history) ? history : [])
     .filter((item) => item?.role === 'user' && typeof item.content === 'string')
     .slice(-4)
@@ -80,14 +102,20 @@ function selectProfileContext(profile, message, history) {
   const queryTokens = tokensOf(queryText);
   const selected = {};
 
-  if (typeof profile.nickname === 'string' && profile.nickname.trim()) {
-    selected.nickname = profile.nickname.trim();
+  if (selfIntroduction.name) {
+    selected.nickname = selfIntroduction.name;
+    selected.nicknameSource = '用户近期明确自我介绍（优先于旧画像）';
+  } else if (typeof safeProfile.nickname === 'string' && safeProfile.nickname.trim()) {
+    selected.nickname = safeProfile.nickname.trim();
   }
-  if (profile.age !== undefined && profile.age !== null && profile.age !== '') {
-    selected.age = profile.age;
+  if (selfIntroduction.age !== null) {
+    selected.age = selfIntroduction.age;
+    selected.ageSource = '用户近期明确自我介绍（优先于旧画像）';
+  } else if (safeProfile.age !== undefined && safeProfile.age !== null && safeProfile.age !== '') {
+    selected.age = safeProfile.age;
   }
 
-  const preferences = profile.communicationPreference ?? profile.communicationPreferences;
+  const preferences = safeProfile.communicationPreference ?? safeProfile.communicationPreferences;
   if (preferences && typeof preferences === 'object' && !Array.isArray(preferences)) {
     const likes = Array.isArray(preferences.likes) ? preferences.likes : [];
     const dislikes = Array.isArray(preferences.dislikes) ? preferences.dislikes : [];
@@ -100,7 +128,7 @@ function selectProfileContext(profile, message, history) {
     selected.communicationPreferences = preferences.trim();
   }
 
-  const interests = Array.isArray(profile.interests) ? profile.interests : [];
+  const interests = Array.isArray(safeProfile.interests) ? safeProfile.interests : [];
   const relevantInterests = interests
     .filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
     .slice(0, 3)
@@ -109,14 +137,16 @@ function selectProfileContext(profile, message, history) {
   if (relevantInterests.length) selected.relevantInterests = relevantInterests;
 
   const facts = [
-    ...(Array.isArray(profile.knownFacts) ? profile.knownFacts : []),
-    ...(Array.isArray(profile.basicFacts) ? profile.basicFacts : []),
+    ...(Array.isArray(safeProfile.knownFacts) ? safeProfile.knownFacts : []),
+    ...(Array.isArray(safeProfile.basicFacts) ? safeProfile.basicFacts : []),
   ];
   const topicalFacts = [
-    profile.work,
-    ...(Array.isArray(profile.habits) ? profile.habits : [profile.habits]),
+    safeProfile.work,
+    ...(Array.isArray(safeProfile.habits) ? safeProfile.habits : [safeProfile.habits]),
   ].filter((x) => x !== undefined && x !== null && x !== '');
   const relevantFacts = [...facts, ...topicalFacts]
+    // 最近明确自我介绍后，旧称呼事实不能与新称呼并列注入。
+    .filter((item) => !(selfIntroduction.name && /(?:称呼|昵称|名字|叫我|叫做)/.test(profileEntryText(item))))
     .filter((item) => isProfileEntryRelevant(item, queryText, queryTokens))
     .map((item) => profileEntryText(item))
     .filter(Boolean);
