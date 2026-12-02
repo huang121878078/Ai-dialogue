@@ -106,3 +106,12 @@ test('原子持久化后重载：状态、版本与冲突记录仍在', () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('getSnapshot 一次返回当前用户的 states 与 version', () => {
+  const sm = makeManager();
+  sm.apply({ userId: 'u1', turnId: 't1', sequence: 1, eventId: 'e1', candidates: [illness()] });
+  const snapshot = sm.getSnapshot('u1');
+  assert.equal(snapshot.version, sm.getVersion('u1'));
+  assert.deepEqual(snapshot.states, sm.getStates('u1'));
+});
