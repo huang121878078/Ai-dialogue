@@ -148,6 +148,14 @@ export async function createRedisRuntime({
 
   const getStates = async (userId, opts) => getStatesFromStore(await getStateStore(userId), userId, opts);
   const getVersion = async (userId) => getVersionFromStore(await getStateStore(userId), userId);
+  // 状态与版本共享同一次 Redis GET，减少首字响应前的网络往返。
+  const getSnapshot = async (userId, opts) => {
+    const store = await getStateStore(userId);
+    return {
+      states: getStatesFromStore(store, userId, opts),
+      version: getVersionFromStore(store, userId),
+    };
+  };
   const nextSequence = (userId) => redis.incr(userKey(userId, 'sequence'));
 
   async function addMemory(input = {}) {
@@ -328,7 +336,7 @@ export async function createRedisRuntime({
 
   return {
     redis, k, initializeUser, getProfile, patchProfile,
-    getStates, getVersion, applyStates, nextSequence,
+    getStates, getVersion, getSnapshot, applyStates, nextSequence,
     addMemory, searchMemories, getSummary, setSummary, getRelationship, setRelationship, getEmotion, setEmotion,
     createSession, assertSessionOwner, appendMessage, getMessages, listSessions,
     getCharacterState, setCharacterState,
@@ -342,6 +350,7 @@ export function createRedisStateManager(runtime) {
   return {
     getStates: (userId, opts) => runtime.getStates(userId, opts),
     getVersion: (userId) => runtime.getVersion(userId),
+    getSnapshot: (userId, opts) => runtime.getSnapshot(userId, opts),
     apply: (input) => runtime.applyStates(input),
   };
 }
