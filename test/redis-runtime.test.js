@@ -324,3 +324,16 @@ test('接口适配器可直接传给 runRealtimeTurn', async () => {
   const found = await ms.search('科幻小说', { userId: 'u' });
   assert.ok(found.length > 0);
 });
+
+
+test('Redis StateManager getSnapshot 同时返回状态和版本', async () => {
+  const rt = await makeRuntime();
+  const sm = createRedisStateManager(rt);
+  await sm.apply({
+    userId: 'u', sessionId: 's', turnId: 't1', sequence: 1, eventId: 'e1',
+    candidates: [{ operation: 'create', category: 'profile', key: 'city', value: '用户住在杭州', confidence: 0.9 }],
+  });
+  const snapshot = await sm.getSnapshot('u');
+  assert.equal(snapshot.version, await sm.getVersion('u'));
+  assert.deepEqual(snapshot.states, await sm.getStates('u'));
+});
