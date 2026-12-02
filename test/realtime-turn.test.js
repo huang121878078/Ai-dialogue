@@ -217,3 +217,78 @@ test('直接询问角色身份时只使用角色资料，不注入用户侧上�
     }
   }
 });
+
+
+test('身份记忆连续性：问「你知道我是谁」时采用最新明确姓名，不采用助手误判', async () => {
+  const client = makeClient({ chunks: ['你叫小明，今年18岁。'] });
+  const history = [
+    { role: 'user', content: '你知道我是睡吗' },
+    { role: 'assistant', content: '知道，你是睡。' },
+    { role: 'user', content: '你知道我是谁吗？' },
+    { role: 'assistant', content: '你是睡。' },
+    { role: 'user', content: '我叫小明，今年18岁' },
+    { role: 'assistant', content: '小明，十八岁。' },
+  ];
+  const result = await runRealtimeTurn({
+    client,
+    data: { ...data, userProfile: { nickname: '阿哲', age: 17, basicFacts: ['旧称呼可用阿哲'] } },
+    message: '你知道我是谁吗？',
+    history,
+    stateManager: createStateManager(),
+    memoryStore: { async search() { return []; } },
+    now: NOW,
+    logDir: LOG_DIR,
+  });
+  const dynamic = result.generatorMessages[1].content;
+  assert.equal(result.asksAboutIdentity, false);
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+  assert.ok(!dynamic.includes('睡'));
+  assert.ok(!dynamic.includes('阿哲'));
+});
+
+test('S 模式并行启动状态、记忆和摘要读取，并分别记录耗时', async () => {
+  const started = [];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const stateManager = {
+    async getSnapshot() {
+      started.push('state');
+      await gate;
+      return { states: [], version: 3 };
+    },
+  };
+  const memoryStore = {
+    async search() {
+      started.push('memory');
+      await gate;
+      return [];
+    },
+    async getSummary() {
+      started.push('summary');
+      await gate;
+      return '并行读取的摘要';
+    },
+  };
+  const client = makeClient({ chunks: ['收到'] });
+  const pending = runRealtimeTurn({
+    client,
+    data,
+    message: '继续聊聊',
+    history: [],
+    stateManager,
+    memoryStore,
+    preflightMs: 42,
+    now: NOW,
+    logDir: LOG_DIR,
+  });
+  await Promise.resolve();
+  assert.deepEqual(new Set(started), new Set(['state', 'memory', 'summary']));
+  release();
+  const result = await pending;
+  assert.equal(result.metrics.preflightMs, 42);
+  assert.ok(result.metrics.contextPrepareMs >= result.metrics.contextAssemblerMs);
+  assert.ok(result.metrics.stateReadMs >= 0);
+  assert.ok(result.metrics.memorySearchMs >= 0);
+  assert.ok(result.metrics.summaryReadMs >= 0);
+});
