@@ -31,7 +31,7 @@ export function resetSequences() {
  * @param {{ client: object, data: object, message: string, history?: Array<object>,
  *   sessionId?: string, userId?: string, sequence?: number, stateManager?: object,
  *   director?: object, memoryStore?: object, emit?: Function, externalSignal?: AbortSignal,
- *   includeThinking?: boolean, logDir?: string, now?: Date }} params
+ *   includeThinking?: boolean, logDir?: string, now?: Date, preflightMs?: number }} params
  */
 export async function runRealtimeTurn({
   client,
@@ -49,6 +49,7 @@ export async function runRealtimeTurn({
   includeThinking = false,
   logDir,
   now = new Date(),
+  preflightMs = 0,
 }) {
   const gatewayReceivedAt = Date.now();
   const sequence = Number.isFinite(explicitSequence) ? explicitSequence : nextSequence(sessionId);
@@ -73,6 +74,12 @@ export async function runRealtimeTurn({
     cachedTokens: 0,
     llmCalls: 1,
     totalLatencyMs: 0,
+    preflightMs: Number.isFinite(Number(preflightMs)) ? Number(preflightMs) : 0,
+    contextPrepareMs: 0,
+    stateReadMs: 0,
+    memorySearchMs: 0,
+    summaryReadMs: 0,
+    contextAssemblerMs: 0,
     degraded: false,
     estimatedCostCNY: 0,
   };
@@ -90,28 +97,54 @@ export async function runRealtimeTurn({
     const asksAboutIdentity = /(?:你(?:到底)?是谁|你叫什么(?:名字)?|你的名字|你是什么(?:身份|角色|模型)?|你是(?:个)?\s*(?:AI|人工智能|机器人|真人|人|模型)(?:吗)?|你是不是\s*(?:AI|人工智能|机器人|真人|人|模型))/i.test(String(message));
     // 更广义的角色问题也不应拿用户记忆充当角色回答依据。
     const asksAboutCharacter = asksAboutIdentity || /(?:你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
-    // 完整状态仍在 StateManager；只把与当前话题相关的少量状态交给 Generator
-    // 本地实现是同步的，Redis 实现是异步的——统一 await，两种实现都支持。
-    const allActiveStates = asksAboutIdentity ? [] : ((await stateManager?.getStates(userId)) ?? []);
+    // 所有彼此独立的存储读取并发启动，避免 Redis RTT 串行叠加在首字延迟上。
+    // 身份问题仍只读取角色资料；其他问题的状态、记忆与摘要按需并行读取。
+    const measureAsync = async (task) => {
+      const startedAt = Date.now();
+      const value = await task();
+      return { value, elapsedMs: Date.now() - startedAt };
+    };
+    const stateTask = measureAsync(async () => {
+      if (asksAboutIdentity) return { states: [], version: 0 };
+      if (typeof stateManager?.getSnapshot === 'function') {
+        return (await stateManager.getSnapshot(userId)) ?? { states: [], version: 0 };
+      }
+      const [states, version] = await Promise.all([
+        Promise.resolve(stateManager?.getStates?.(userId) ?? []),
+        Promise.resolve(stateManager?.getVersion?.(userId) ?? 0),
+      ]);
+      return { states, version };
+    });
+    const memoryTask = measureAsync(async () => {
+      if (asksAboutCharacter || typeof memoryStore?.search !== 'function') return [];
+      return (await memoryStore.search(message, { userId, limit: 3 })) ?? [];
+    });
+    const suppliedSummary = data.summary ?? data.userProfile?.summary;
+    const summaryTask = measureAsync(async () => {
+      if (asksAboutIdentity) return '';
+      if (suppliedSummary !== undefined) return suppliedSummary ?? '';
+      if (typeof memoryStore?.getSummary === 'function') return (await memoryStore.getSummary(userId)) ?? '';
+      return '';
+    });
+
+    const [stateResult, memoryResult, summaryResult] = await Promise.all([
+      stateTask, memoryTask, summaryTask,
+    ]);
+    const allActiveStates = stateResult.value.states ?? [];
+    const stateVersion = asksAboutIdentity ? 0 : (stateResult.value.version ?? 0);
+    const memories = memoryResult.value;
+    const persistedSummary = summaryResult.value;
+    metrics.stateReadMs = stateResult.elapsedMs;
+    metrics.memorySearchMs = memoryResult.elapsedMs;
+    metrics.summaryReadMs = summaryResult.elapsedMs;
+
     const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
     const states = asksAboutIdentity ? [] : stateSelection.selected;
-    const stateVersion = asksAboutIdentity ? 0 : ((await stateManager?.getVersion(userId)) ?? 0);
-    // 完整历史始终保留在存储层；本轮只带与当前话题相关的片段
+    // 完整历史始终留在存储层；本轮只带与当前话题相关的片段。
     const historySelection = selectRelevantHistory({ history, message });
     const effectiveHistory = asksAboutIdentity ? [] : historySelection.selected;
-
-    // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
-    const memories = asksAboutCharacter
-      ? []
-      : (await memoryStore?.search(message, { userId, limit: 3 })) ?? [];
-    // 角色认知：与用户认知分开检索，稳定层固定、兴趣/观点/知识按话题选择
+    // 角色认知只读本地角色资料，与用户存储读取无关。
     const characterContext = buildCharacterContext({ data, message });
-    // 本地 JSONL 与 Redis 统一从 MemoryStore 读取跨轮摘要。
-    // Redis server 已在 requestData 中显式提供 summary，此时不额外发起一次 Redis 读取。
-    let persistedSummary = asksAboutIdentity ? '' : (data.summary ?? data.userProfile?.summary);
-    if (!asksAboutIdentity && persistedSummary === undefined && typeof memoryStore?.getSummary === 'function') {
-      persistedSummary = await memoryStore.getSummary(userId);
-    }
     const contextData = asksAboutIdentity
       ? {
           persona: data.persona,
@@ -125,6 +158,7 @@ export async function runRealtimeTurn({
         }
       : { ...data, stateVersion, summary: persistedSummary ?? '' };
 
+    const assembleStartedAt = Date.now();
     const { messages, snapshot } = assembleContext({
       data: contextData,
       message,
@@ -142,8 +176,9 @@ export async function runRealtimeTurn({
       userId,
       now,
     });
+    metrics.contextAssemblerMs = Date.now() - assembleStartedAt;
     metrics.contextReadyAt = Date.now();
-    metrics.contextAssemblerMs = metrics.contextReadyAt - metrics.contextLoadStartAt;
+    metrics.contextPrepareMs = metrics.contextReadyAt - metrics.contextLoadStartAt;
 
     emit('message_start', {
       turnId, sequence, sessionId,
@@ -271,6 +306,7 @@ export async function runRealtimeTurn({
       historySelection,
       historyInjected: effectiveHistory,
       asksAboutCharacter,
+      asksAboutIdentity,
       memories,
       characterContext: { text: characterContext.text, counts: characterContext.counts, version: characterContext.version, details: characterContext.details },
       // 完整 Generator Prompt（评审要求：能看到模型实际收到了什么）
