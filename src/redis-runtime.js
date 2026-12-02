@@ -99,19 +99,35 @@ export async function createRedisRuntime({
   }
 
   /** 画像更新必须带来源与置信度；不允许模型输出直接覆盖既有事实 */
-  async function patchProfile(userId, patch = {}, { source = 'director', confidence = 0.7 } = {}) {
+  async function patchProfile(userId, patch = {}, { source = 'director', confidence = 0.7, evidence = '' } = {}) {
     const current = await getProfile(userId);
     const next = { ...current };
+    const fieldMeta = { ...(current.fieldMeta ?? {}) };
+    const updatedAt = new Date().toISOString();
     for (const [field, value] of Object.entries(patch)) {
       if (value === null || value === undefined || value === '') continue;
+      let applied = false;
       if (Array.isArray(next[field]) && Array.isArray(value)) {
         const merged = [...new Set([...(next[field] ?? []), ...value])];
-        if (merged.length) next[field] = merged.slice(0, 30);
+        if (merged.length) {
+          next[field] = merged.slice(0, 30);
+          applied = true;
+        }
       } else if (confidence >= 0.7) {
         next[field] = value;
+        applied = true;
+      }
+      if (applied) {
+        fieldMeta[field] = {
+          source,
+          confidence,
+          evidence: String(evidence ?? '').trim(),
+          updatedAt,
+        };
       }
     }
-    next.updatedAt = new Date().toISOString();
+    next.fieldMeta = fieldMeta;
+    next.updatedAt = updatedAt;
     next.lastSource = { source, confidence };
     await redis.set(userKey(userId, 'profile'), j(next));
     return next;
