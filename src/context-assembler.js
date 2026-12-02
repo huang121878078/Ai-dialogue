@@ -94,6 +94,15 @@ function extractLatestSelfIntroduction(message, history) {
 function selectProfileContext(profile, message, history) {
   const safeProfile = profile && typeof profile === 'object' ? profile : {};
   const selfIntroduction = extractLatestSelfIntroduction(message, history);
+  const asksUserIdentity = /(?:你(?:知道|还记得|记得)我是谁|你知道我叫什么|你还记得我叫什么|我叫什么(?:名字)?|我的名字是什么)/u.test(String(message));
+  const persistedNameEvidence = extractLatestSelfIntroduction(
+    safeProfile.fieldMeta?.nickname?.evidence ?? '',
+    []
+  );
+  const persistedAgeEvidence = extractLatestSelfIntroduction(
+    safeProfile.fieldMeta?.age?.evidence ?? '',
+    []
+  );
   const recentUserText = (Array.isArray(history) ? history : [])
     .filter((item) => item?.role === 'user' && typeof item.content === 'string')
     .slice(-4)
@@ -105,13 +114,15 @@ function selectProfileContext(profile, message, history) {
   if (selfIntroduction.name) {
     selected.nickname = selfIntroduction.name;
     selected.nicknameSource = '用户近期明确自我介绍（优先于旧画像）';
-  } else if (typeof safeProfile.nickname === 'string' && safeProfile.nickname.trim()) {
+  } else if (typeof safeProfile.nickname === 'string' && safeProfile.nickname.trim() &&
+      (!asksUserIdentity || persistedNameEvidence.name)) {
     selected.nickname = safeProfile.nickname.trim();
   }
   if (selfIntroduction.age !== null) {
     selected.age = selfIntroduction.age;
     selected.ageSource = '用户近期明确自我介绍（优先于旧画像）';
-  } else if (safeProfile.age !== undefined && safeProfile.age !== null && safeProfile.age !== '') {
+  } else if (safeProfile.age !== undefined && safeProfile.age !== null && safeProfile.age !== '' &&
+      (!asksUserIdentity || persistedAgeEvidence.age !== null)) {
     selected.age = safeProfile.age;
   }
 
