@@ -68,3 +68,25 @@ test('本地记忆库可按用户读取最近摘要，供下一轮上下文使�
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+
+test('本地 JSONL 读取使用缓存，新增记忆后 search 与 summary 立即可见', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'episodic-cache-'));
+  try {
+    const file = path.join(dir, 'memory.jsonl');
+    const store = createEpisodicMemory({ filePath: file });
+    assert.deepEqual(store.search('咖啡', { userId: 'u1' }), []);
+    store.add({
+      userId: 'u1',
+      eventId: 'cache-1',
+      turnId: 't1',
+      candidates: [{ content: '用户喜欢手冲咖啡', confidence: 0.96, evidence: '我喜欢手冲咖啡' }],
+      summaryUpdate: '用户最近聊到手冲咖啡',
+    });
+    assert.ok(store.search('手冲咖啡', { userId: 'u1' }).some((m) => m.content.includes('手冲咖啡')));
+    assert.equal(store.getSummary('u1'), '用户最近聊到手冲咖啡');
+    assert.equal(store.loadAll().length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
