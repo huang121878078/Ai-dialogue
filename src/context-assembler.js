@@ -73,8 +73,8 @@ function extractLatestSelfIntroduction(message, history) {
   userMessages.push(String(message ?? ''));
 
   const result = { name: null, age: null };
-  const namePattern = /(?:我(?:的名字是|名叫|叫(?:做)?)|(?:以后|之后)叫我|你可以叫我)\\s*([\\u4e00-\\u9fa5A-Za-z0-9_-]{1,12})(?=$|[\\s，。！？、,.!?；;])/u;
-  const agePattern = /我今年\\s*(\\d{1,3})\\s*岁/u;
+  const namePattern = /(?:我(?:的名字是|名叫|叫(?:做)?)|(?:以后|之后)叫我|你可以叫我)\s*([\u4e00-\u9fa5A-Za-z0-9_-]{1,12})(?=$|[\s，。！？、,.!?；;])/u;
+  const agePattern = /我今年\s*(\d{1,3})\s*岁/u;
 
   for (const text of userMessages) {
     const nameMatch = namePattern.exec(text);
