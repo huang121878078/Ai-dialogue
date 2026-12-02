@@ -149,7 +149,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
       return cachedRows;
     }
     const out = [];
-    for (const line of readFileSync(filePath, 'utf-8').split('\\n')) {
+    for (const line of readFileSync(filePath, 'utf-8').split('\n')) {
       if (!line.trim()) continue;
       try {
         out.push(JSON.parse(line));
@@ -174,7 +174,7 @@ export function createEpisodicMemory({ filePath, staticMemories = [] } = {}) {
     mkdirSync(path.dirname(filePath), { recursive: true });
     const rows = buildMemoryRows({ userId, eventId, turnId, candidates, summaryUpdate, at });
     if (rows.length > 0) {
-      appendFileSync(filePath, rows.map((row) => JSON.stringify(row)).join('\\n') + '\\n', 'utf-8');
+      appendFileSync(filePath, rows.map((row) => JSON.stringify(row)).join('\n') + '\n', 'utf-8');
       cachedRows = [...previousRows, ...rows];
       cachedSignature = fileSignature();
     }
