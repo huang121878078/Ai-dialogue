@@ -171,6 +171,11 @@ export function createStateManager({ filePath = null, now = () => new Date() } =
   return {
     getStates: (userId = 'default', opts) => getStatesFromStore(store, userId, opts),
     getVersion: (userId = 'default') => getVersionFromStore(store, userId),
+    // 本地存储一次读取即可同时取得状态与版本，避免实时链路重复查询。
+    getSnapshot: (userId = 'default', opts) => ({
+      states: getStatesFromStore(store, userId, opts),
+      version: getVersionFromStore(store, userId),
+    }),
     apply: (input) => {
       const result = applyStateCandidates(store, input, { now });
       persist();
