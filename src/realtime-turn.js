@@ -86,18 +86,20 @@ export async function runRealtimeTurn({
   try {
     // ---- 1. 上下文快照（无 LLM、无远程依赖） ----
     metrics.contextLoadStartAt = Date.now();
+    // 身份问题只需要角色自己的资料；不要把用户画像、情绪、关系、历史或摘要带入自我介绍。
+    const asksAboutIdentity = /(?:你(?:到底)?是谁|你叫什么(?:名字)?|你的名字|你是什么(?:身份|角色|模型)?|你是(?:个)?\s*(?:AI|人工智能|机器人|真人|人|模型)(?:吗)?|你是不是\s*(?:AI|人工智能|机器人|真人|人|模型))/i.test(String(message));
+    // 更广义的角色问题也不应拿用户记忆充当角色回答依据。
+    const asksAboutCharacter = asksAboutIdentity || /(?:你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
     // 完整状态仍在 StateManager；只把与当前话题相关的少量状态交给 Generator
     // 本地实现是同步的，Redis 实现是异步的——统一 await，两种实现都支持。
-    const allActiveStates = (await stateManager?.getStates(userId)) ?? [];
+    const allActiveStates = asksAboutIdentity ? [] : ((await stateManager?.getStates(userId)) ?? []);
     const stateSelection = selectRelevantStates({ states: allActiveStates, message, history });
-    const states = stateSelection.selected;
-    const stateVersion = (await stateManager?.getVersion(userId)) ?? 0;
+    const states = asksAboutIdentity ? [] : stateSelection.selected;
+    const stateVersion = asksAboutIdentity ? 0 : ((await stateManager?.getVersion(userId)) ?? 0);
     // 完整历史始终保留在存储层；本轮只带与当前话题相关的片段
     const historySelection = selectRelevantHistory({ history, message });
-    const effectiveHistory = historySelection.selected;
+    const effectiveHistory = asksAboutIdentity ? [] : historySelection.selected;
 
-    // 主体隔离：用户问「你/你自己」的角色自身问题时，不拿用户记忆充当角色回答依据
-    const asksAboutCharacter = /(你(为什么|怎么|最近|平时|觉得|喜欢|在|读|看|手上)|你的|你自己)/.test(String(message));
     // 用户认知：静态记忆 + Director 异步沉淀的情景记忆（按当前话题检索少量）
     const memories = asksAboutCharacter
       ? []
@@ -106,11 +108,22 @@ export async function runRealtimeTurn({
     const characterContext = buildCharacterContext({ data, message });
     // 本地 JSONL 与 Redis 统一从 MemoryStore 读取跨轮摘要。
     // Redis server 已在 requestData 中显式提供 summary，此时不额外发起一次 Redis 读取。
-    let persistedSummary = data.summary ?? data.userProfile?.summary;
-    if (persistedSummary === undefined && typeof memoryStore?.getSummary === 'function') {
+    let persistedSummary = asksAboutIdentity ? '' : (data.summary ?? data.userProfile?.summary);
+    if (!asksAboutIdentity && persistedSummary === undefined && typeof memoryStore?.getSummary === 'function') {
       persistedSummary = await memoryStore.getSummary(userId);
     }
-    const contextData = { ...data, stateVersion, summary: persistedSummary ?? '' };
+    const contextData = asksAboutIdentity
+      ? {
+          persona: data.persona,
+          personaVersion: data.personaVersion,
+          characterState: data.characterState,
+          characterCore: data.characterCore,
+          characterBeliefs: data.characterBeliefs,
+          characterKnowledge: data.characterKnowledge,
+          stateVersion: 0,
+          summary: '',
+        }
+      : { ...data, stateVersion, summary: persistedSummary ?? '' };
 
     const { messages, snapshot } = assembleContext({
       data: contextData,
@@ -120,7 +133,7 @@ export async function runRealtimeTurn({
       memories,
       characterContext,
       // 观点修正时保留讨论背景，但明确标注旧观点不能覆盖当前表达（通用提示，不含业务词）
-      historyNote: historySelection.correction
+      historyNote: !asksAboutIdentity && historySelection.correction
         ? '（历史中的旧观点可能已被用户当前表达修正，以本轮消息为准）'
         : '',
       sessionId,
@@ -271,7 +284,7 @@ export async function runRealtimeTurn({
       reply: parsed.text, segments, emote, brief: null, validation: null,
       metrics, snapshot, memories, characterContext, generatorMessages: messages,
       stateSelection, allActiveStates, historySelection, historyInjected: effectiveHistory,
-      asksAboutCharacter, loggerFile: logger.filePath,
+      asksAboutCharacter, asksAboutIdentity, loggerFile: logger.filePath,
     };
   } catch (err) {
     metrics.totalLatencyMs = Date.now() - gatewayReceivedAt;

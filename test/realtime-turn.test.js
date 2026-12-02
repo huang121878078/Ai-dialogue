@@ -171,3 +171,49 @@ test('本地 MemoryStore 摘要会进入下一轮 Generator 上下文', async ()
   assert.ok(prompt.includes('用户正在推进陪伴产品的上下文记忆改造'));
   assert.equal(result.generatorMessages[1].content, prompt);
 });
+
+
+test('直接询问角色身份时只使用角色资料，不注入用户侧上下文', async () => {
+  for (const message of ['你是谁？', '你叫什么？', '你是 AI 吗？', '你是真人吗？', '你是什么模型？']) {
+    const client = makeClient({ chunks: ['我是小满'] });
+    const memoryQueries = [];
+    let summaryReads = 0;
+    const memoryStore = {
+      async search(query) {
+        memoryQueries.push(query);
+        return [{ content: '用户自己的项目记忆，不应进入角色身份回答' }];
+      },
+      async getSummary() {
+        summaryReads += 1;
+        return '用户此前讨论过的项目摘要，不应进入角色身份回答';
+      },
+    };
+    const identityData = {
+      ...data,
+      userProfile: { nickname: '阿哲', basicFacts: ['用户养了一只猫叫芝麻'] },
+      emotion: { recentEmotion: '难过', trend: '近期压力较大', confidence: 0.9 },
+      relationship: { stage: '熟悉朋友', familiarity: 0.9 },
+    };
+    const result = await runRealtimeTurn({
+      client,
+      data: identityData,
+      message,
+      history: [{ role: 'user', content: '我最近很难过' }, { role: 'assistant', content: '我听见了' }],
+      memoryStore,
+      stateManager: {
+        async getStates() { return [{ category: 'emotion', key: 'sad', value: '用户最近难过' }]; },
+        async getVersion() { return 7; },
+      },
+      now: NOW,
+      logDir: LOG_DIR,
+    });
+    const dynamic = result.generatorMessages[1].content;
+    assert.equal(result.asksAboutCharacter, true, message);
+    assert.equal(result.asksAboutIdentity, true, message);
+    assert.deepEqual(memoryQueries, [], message);
+    assert.equal(summaryReads, 0, message);
+    for (const userDetail of ['阿哲', '芝麻', '难过', '近期压力较大', '熟悉朋友', '用户此前讨论过的项目摘要', '我最近很难过']) {
+      assert.ok(!dynamic.includes(userDetail), `${message} 不应注入：${userDetail}`);
+    }
+  }
+});
