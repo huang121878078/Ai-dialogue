@@ -634,7 +634,7 @@ async function sendMessage() {
       case 'delta': {
         if (typeof data.text === 'string' && data.text.length > 0) {
           const roleEl = bubble.querySelector('.bubble-role');
-          if (roleEl.textContent.includes('思考') || roleEl.textContent.includes('分析') || roleEl.textContent.includes('工具')) {
+          if (roleEl.textContent.includes('思考') || roleEl.textContent.includes('分析') || roleEl.textContent.includes('工具') || roleEl.textContent.includes('整理上下文') || roleEl.textContent.includes('正在想')) {
             roleEl.textContent = '小满';
           }
           reply += data.text;
