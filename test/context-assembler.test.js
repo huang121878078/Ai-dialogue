@@ -196,3 +196,41 @@ test('固定提示词区分普通身份询问与 AI 身份询问，并禁止编�
   assert.ok(system.includes('不要为了营造生活感临时编造'));
   assert.ok(!system.includes('存在方式跟人不一样'));
 });
+
+
+test('近期明确自我介绍覆盖旧姓名和年龄，助手先前的误判不构成用户身份', () => {
+  const identityHistory = [
+    { role: 'user', content: '你知道我是睡吗' },
+    { role: 'assistant', content: '知道，你是睡。' },
+    { role: 'user', content: '我叫小明，今年18岁' },
+  ];
+  const { messages } = assembleContext({
+    data: {
+      ...data,
+      userProfile: {
+        nickname: '阿哲',
+        age: 17,
+        basicFacts: ['旧称呼可用阿哲', '独居'],
+      },
+    },
+    history: identityHistory,
+    message: '你知道我是谁吗？',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "小明"'));
+  assert.ok(dynamic.includes('"age": 18'));
+  assert.ok(!dynamic.includes('阿哲'), '近期明确姓名应覆盖旧画像称呼');
+  assert.ok(!dynamic.includes('"nickname": "睡"'), '疑问/错字和助手复述不能形成姓名');
+});
+
+test('「你知道我是睡吗」不会被识别为自我介绍', () => {
+  const { messages } = assembleContext({
+    data: { ...data, userProfile: { nickname: '阿哲' } },
+    message: '你知道我是睡吗',
+    now,
+  });
+  const dynamic = messages[1].content;
+  assert.ok(dynamic.includes('"nickname": "阿哲"'));
+  assert.ok(!dynamic.includes('"nickname": "睡"'));
+});
