@@ -289,6 +289,8 @@ test('Director 用户认知更新：画像/情绪/关系按证据提交，无变
   });
   assert.equal((await rt.getProfile('u')).nickname, '小北');
   assert.equal((await rt.getProfile('u')).age, 18);
+  assert.equal((await rt.getProfile('u')).fieldMeta.nickname.evidence, '用户说：叫我小北');
+  assert.equal((await rt.getProfile('u')).fieldMeta.age.evidence, '我今年18岁');
   assert.equal((await rt.getEmotion('u')).recentEmotion, '开心');
   assert.equal((await rt.getRelationship('u')).familiarity, 0.6);
   assert.equal(payload.userUpdates.profile.length, 2, '低置信度画像候选应被拒绝，姓名和年龄应成功更新');
